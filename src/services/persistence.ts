@@ -1,5 +1,4 @@
 import { selectedTrack } from '../lib/media/validation';
-import type { ModelId } from '../lib/models/registry';
 import {
   openTranscriberDb,
   type Db,
@@ -21,7 +20,7 @@ import {
   saveWindow,
 } from '../lib/storage/jobs-repo';
 import type { TranscriptSegment } from '../lib/transcript/types';
-import { createJobState, type JobState, type JobStatus } from '../state/job';
+import { createJobState, type JobSettings, type JobState, type JobStatus } from '../state/job';
 import { useAppStore } from '../state/store';
 import { claimJob, releaseJob } from './job-locks';
 import type { QueueItem } from '../state/types';
@@ -48,22 +47,36 @@ function enabled(): boolean {
 
 function storedStatus(status: JobStatus): StoredJobStatus {
   switch (status) {
-    case 'queued':
-    case 'preparing':
+    case 'waiting':
       return 'queued';
-    case 'running':
+    case 'preparing':
+    case 'loading-model':
+    case 'transcribing':
     case 'pausing':
+    case 'finalizing':
       return 'running';
     case 'paused':
-      return 'paused';
+    case 'interrupted':
     case 'completed':
     case 'incomplete':
     case 'failed':
     case 'cancelled':
       return status;
-    case 'idle':
-      return 'cancelled';
   }
+}
+
+/** Options of a stored job; records saved by version 1.0 lack some and get the defaults. */
+function storedSettings(record: JobRecord): JobSettings {
+  return {
+    modelId: record.settings.modelId,
+    device: record.settings.device ?? 'auto',
+    language: record.settings.language,
+    task: record.settings.task,
+    wordTimestamps: record.settings.wordTimestamps,
+    initialPrompt: record.settings.initialPrompt ?? '',
+    conditionOnPreviousText: record.settings.conditionOnPreviousText ?? true,
+    detectLanguagePerWindow: record.settings.detectLanguagePerWindow ?? false,
+  };
 }
 
 /** Runs a write, reporting (once) instead of throwing if storage fails, e.g. when it is full. */
@@ -102,24 +115,18 @@ function checkpointOf(job: JobState) {
 
 export const persistence = {
   /** Creates (or refreshes) the stored record when a job starts or resumes. */
-  async startJob(item: QueueItem, modelId: ModelId): Promise<void> {
+  async startJob(item: QueueItem, settings: JobSettings): Promise<void> {
     await guarded(async (db) => {
       if (item.probe.status !== 'ready' || !item.file) return;
       const existing = await loadJob(db, item.id);
       const track = selectedTrack(item.probe.info, item.selectedTrackId);
-      const settings = useAppStore.getState().settings;
       const record: JobRecord = {
         id: item.id,
         schemaVersion: 1,
         file: existing?.file ?? (await identifyFile(item.file)),
         media: item.probe.info,
         trackId: track?.id ?? item.probe.info.defaultAudioTrackId ?? 0,
-        settings: {
-          modelId,
-          language: settings.language,
-          task: settings.task,
-          wordTimestamps: settings.wordTimestamps,
-        },
+        settings: { ...settings },
         ...checkpointOf(item.job),
         status: 'running',
         totalSec: item.job.progress.totalSec,
@@ -140,12 +147,21 @@ export const persistence = {
     await guarded((db) => saveWindow(db, itemId, segments, checkpointOf(job)));
   },
 
-  /** Records a status change (pause, completion, cancellation, failure). */
+  /** Records a status change (pause, cancellation, failure). */
   async saveStatus(itemId: string, job: JobState): Promise<void> {
     await guarded(async (db) => {
       const existing = await loadJob(db, itemId);
       if (existing) await saveJob(db, { ...existing, ...checkpointOf(job), updatedAt: Date.now() });
     });
+  },
+
+  /**
+   * Records that a job finished (`job.status` is the final status). The queue waits for this
+   * before it starts the next file, so a finished transcript is stored before anything else
+   * happens. Its segments were stored window by window.
+   */
+  async finishJob(itemId: string, job: JobState): Promise<void> {
+    await this.saveStatus(itemId, job);
   },
 
   async saveSegments(itemId: string, segments: readonly TranscriptSegment[]): Promise<void> {
@@ -245,9 +261,9 @@ export function recordToItem(
 ): QueueItem {
   const base = createJobState(record.totalSec);
   const statusMap: Record<StoredJobStatus, JobStatus> = {
-    queued: 'paused',
-    running: 'paused',
-    interrupted: 'paused',
+    queued: 'interrupted',
+    running: 'interrupted',
+    interrupted: 'interrupted',
     paused: 'paused',
     completed: 'completed',
     incomplete: 'incomplete',
@@ -270,6 +286,7 @@ export function recordToItem(
     job: {
       ...base,
       status: statusMap[record.status],
+      settings: storedSettings(record),
       segments,
       edits,
       gaps: record.gaps,

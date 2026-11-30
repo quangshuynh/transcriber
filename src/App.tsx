@@ -77,7 +77,14 @@ export function App() {
   const restoreItems = useAppStore((state) => state.restoreItems);
   const attachFile = useAppStore((state) => state.attachFile);
   const persistenceError = useAppStore((state) => state.persistenceError);
-  const recoverable = items.filter((item) => item.recovered && item.job.status === 'paused');
+  const queueStatus = useAppStore((state) => state.queue.status);
+  const recoverable = items.filter(
+    (item) => item.recovered && (item.job.status === 'paused' || item.job.status === 'interrupted'),
+  );
+
+  // The queue starts each waiting file as soon as it can while it runs (files added or
+  // inspected later included), for as long as this page is open.
+  useEffect(() => transcriptionController.connect(), []);
 
   // The jobs in this tab's list belong to it, so other tabs leave them alone (see job-locks).
   const itemIds = items.map((item) => item.id).join('\n');
@@ -103,20 +110,24 @@ export function App() {
 
   // Every way of restarting work first makes sure the original file is available and verified
   // (jobs recovered or reopened from history have none until it is selected again).
-  const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'continue' | 'retry') => {
+  const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'retry') => {
     if (!(await ensureFile(item))) return;
-    if (mode === 'resume') transcriptionController.resume(item.id);
-    else if (mode === 'continue') transcriptionController.continueJob(item.id);
-    else transcriptionController.retryFailed(item.id);
+    if (mode === 'resume') transcriptionController.resumeJob(item.id);
+    else transcriptionController.retryJob(item.id);
   }, []);
-  const busy = items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
-  const startable = items.filter((item) => isItemReady(item) && item.job.status === 'idle');
+  const busy =
+    queueStatus !== 'idle' || items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
+  const startable = items.filter(
+    (item) => item.job.status === 'waiting' && item.file !== null && isItemReady(item),
+  );
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const shownItem =
     items.find((item) => item.id === selectedItemId) ??
-    items.find((item) => item.job.status !== 'idle') ??
+    items.find((item) => item.job.status !== 'waiting') ??
     null;
-  const filesRemaining = items.filter((item) => ACTIVE_STATUSES.includes(item.job.status)).length;
+  const filesRemaining = items.filter(
+    (item) => item.job.status === 'waiting' || ACTIVE_STATUSES.includes(item.job.status),
+  ).length;
   const modelId = capabilities ? effectiveModelId(settings, capabilities) : null;
   const device = capabilities ? effectiveDevice(settings, capabilities) : null;
   const cacheStatus = useModelCacheStatus(modelId, device, capabilities, engine.status);
@@ -297,9 +308,9 @@ export function App() {
               type="button"
               className="button button--primary button--large"
               data-primary-action
-              disabled={!capabilities || startable.length === 0}
+              disabled={!capabilities || startable.length === 0 || queueStatus !== 'idle'}
               onClick={() => {
-                transcriptionController.start();
+                transcriptionController.startQueue();
                 announce('Transcription started.');
                 // This button is disabled once every file has started; continue from the
                 // job's controls rather than losing focus.
@@ -313,6 +324,8 @@ export function App() {
             </button>
             {items.length === 0 ? (
               <p className="field-hint">Add a video or audio file to start.</p>
+            ) : queueStatus !== 'idle' ? (
+              <p className="field-hint">Files you add now are transcribed after the others.</p>
             ) : startable.length === 0 && !busy ? (
               <p className="field-hint">Every file in the list has been processed.</p>
             ) : null}
@@ -328,19 +341,23 @@ export function App() {
                 <JobControls
                   job={shownItem.job}
                   fileName={shownItem.name}
-                  onPause={() => transcriptionController.pause(shownItem.id)}
+                  onPause={() => transcriptionController.pauseQueue()}
                   onResume={() => void resumeItem(shownItem, 'resume')}
                   onCancel={() => {
-                    transcriptionController.cancel(shownItem.id);
+                    transcriptionController.cancelJob(shownItem.id);
                     announce('Transcription cancelled.');
                   }}
-                  onContinue={() => void resumeItem(shownItem, 'continue')}
+                  onRetry={() => void resumeItem(shownItem, 'retry')}
                   onRetryFailed={() => void resumeItem(shownItem, 'retry')}
                   onStartOver={() => {
                     const id = shownItem.id;
                     const startOver = () => {
-                      transcriptionController.reset(id);
-                      announce('Transcript cleared. Select Transcribe to start again.');
+                      transcriptionController.resetJob(id);
+                      announce(
+                        useAppStore.getState().queue.status === 'idle'
+                          ? 'Transcript cleared. Select Transcribe to start again.'
+                          : 'Transcript cleared. The file is transcribed again when its turn comes.',
+                      );
                       focusAfterRender(primaryAction, mainLandmark);
                     };
                     if (shownItem.job.segments.length === 0) {
@@ -372,7 +389,7 @@ export function App() {
               </div>
               <TranscriptEditor key={shownItem.id} item={shownItem} />
             </section>
-            {shownItem.job.status !== 'idle' ? (
+            {shownItem.job.status !== 'waiting' ? (
               <ExportPanel
                 key={`export-${shownItem.id}`}
                 item={shownItem}

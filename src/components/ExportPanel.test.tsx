@@ -94,7 +94,7 @@ describe('ExportPanel', () => {
 
   it('labels a transcript that is still running as partial', async () => {
     const item = makeItem({
-      status: 'running',
+      status: 'transcribing',
       progress: { ...createJobState(60).progress, processedSec: 30, totalSec: 60 },
     });
     render(<ExportPanel item={item} completedItems={[]} />);

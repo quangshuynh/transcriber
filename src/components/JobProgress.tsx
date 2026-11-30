@@ -6,7 +6,7 @@ import { computeProgress, formatSpeed } from '../lib/jobs/progress';
 import { getPreset } from '../lib/models/registry';
 import { languageName } from '../lib/whisper/languages';
 import { sanitizeDisplayName } from '../lib/text/sanitize';
-import { STAGE_LABELS } from '../state/job';
+import { STATUS_LABELS } from '../state/job';
 import type { QueueItem } from '../state/types';
 import { ProgressBar } from './ProgressBar';
 import { TimelineBar } from './TimelineBar';
@@ -28,7 +28,7 @@ export function JobProgress({ item, filesRemaining, actions }: JobProgressProps)
     activeMs: progress.activeMs - progress.runStartActiveMs,
     windowsDone: progress.windowsDone,
   });
-  const working = job.status === 'running' || job.status === 'pausing';
+  const working = job.status === 'transcribing' || job.status === 'pausing';
   const name = sanitizeDisplayName(item.name);
   const percent = metrics.fraction === null ? null : Math.floor(metrics.fraction * 100);
 
@@ -43,12 +43,12 @@ export function JobProgress({ item, filesRemaining, actions }: JobProgressProps)
           dir="auto"
         >
           {name}
-          <span className="visually-hidden">, {STAGE_LABELS[job.status]}</span>
+          <span className="visually-hidden">, {STATUS_LABELS[job.status]}</span>
         </h2>
         <span className="job__stage" data-status={job.status}>
-          {STAGE_LABELS[job.status]}
+          {STATUS_LABELS[job.status]}
         </span>
-        {percent !== null && job.status !== 'idle' ? (
+        {percent !== null && job.status !== 'waiting' ? (
           <span className="job__percent tabular">{percent}%</span>
         ) : null}
         {actions ? <div className="section-heading__actions">{actions}</div> : null}

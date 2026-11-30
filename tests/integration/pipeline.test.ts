@@ -43,6 +43,7 @@ vi.mock('../../src/services/extraction-client', async () => {
 vi.mock('../../src/services/engine', () => ({
   getEngineManager: () => ({
     ensure: async () => 'wasm' as const,
+    needsLoad: () => false,
     encodePrompt: async () => [],
     // Same order as EngineManager.transcribe: pcm, options, capabilities, hooks.
     transcribe: (
@@ -138,7 +139,7 @@ describe('file to transcript to exports', () => {
   it('transcribes sound at its true time, skips silence, and exports matching files', async () => {
     await queueRecording();
     const controller = new TranscriptionController();
-    controller.start();
+    controller.startQueue();
     await waitForStatus(['completed', 'incomplete', 'failed']);
 
     const job = current().job;
@@ -182,7 +183,7 @@ describe('file to transcript to exports', () => {
   it('marks audio missing from a truncated file as a gap and exports a labelled partial', async () => {
     await queueRecording(100);
     const controller = new TranscriptionController();
-    controller.start();
+    controller.startQueue();
     await waitForStatus(['completed', 'incomplete', 'failed']);
 
     const job = current().job;
@@ -213,12 +214,12 @@ describe('file to transcript to exports', () => {
         const result = await engine.transcribe(pcm, options, hooks);
         if (!paused) {
           paused = true;
-          controller.pause('lecture');
+          controller.pauseQueue();
         }
         return result;
       },
     };
-    controller.start();
+    controller.startQueue();
     await waitForStatus(['paused']);
 
     const partial = itemDocument(current());
@@ -228,7 +229,7 @@ describe('file to transcript to exports', () => {
     expect(markdown.filename).toBe('lecture (partial).md');
     expect(markdown.content).toMatch(/- Status: Partial, transcribed up to 00:00:\d\d of 00:01:10/);
 
-    controller.resume('lecture');
+    controller.resumeQueue();
     await waitForStatus(['completed']);
     expect(current().job.segments.map((segment) => segment.text)).toEqual([
       'sound at 5.0',

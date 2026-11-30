@@ -13,7 +13,7 @@ import { formatTimestamp } from '../lib/format/time';
 import { channelLabel, codecLabel, sampleRateLabel } from '../lib/media/formats';
 import type { MediaProblem } from '../lib/media/types';
 import { describeTrack, selectedTrack } from '../lib/media/validation';
-import { ACTIVE_STATUSES, STAGE_LABELS } from '../state/job';
+import { ACTIVE_STATUSES, STATUS_LABELS } from '../state/job';
 import { itemProblems } from '../state/selectors';
 import { sanitizeDisplayName } from '../lib/text/sanitize';
 import type { QueueItem } from '../state/types';
@@ -111,7 +111,7 @@ function QueueRow({ item, selected, onRemove, onSelectTrack, onSelect }: QueueRo
   const job = item.job;
   const busy = ACTIVE_STATUSES.includes(job.status);
   const percent =
-    job.progress.totalSec && job.status !== 'idle'
+    job.progress.totalSec && job.status !== 'waiting'
       ? Math.min(100, Math.floor((job.progress.processedSec / job.progress.totalSec) * 100))
       : null;
 
@@ -183,9 +183,9 @@ function QueueRow({ item, selected, onRemove, onSelectTrack, onSelect }: QueueRo
         {problems.map((problem) => (
           <ProblemMessage key={problem.code} problem={problem} />
         ))}
-        {job.status !== 'idle' ? (
+        {job.status !== 'waiting' ? (
           <p className="queue-row__status" data-testid="queue-status">
-            <span>{STAGE_LABELS[job.status]}</span>
+            <span>{STATUS_LABELS[job.status]}</span>
             {percent !== null ? <span className="tabular">{percent}%</span> : null}
             {!selected ? (
               <button type="button" className="link-button" onClick={() => onSelect(item.id)}>

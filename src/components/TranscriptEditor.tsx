@@ -21,6 +21,7 @@ import type { TranscriptSegment } from '../lib/transcript/types';
 import { useObjectUrl } from '../hooks/useObjectUrl';
 import { persistence } from '../services/persistence';
 import { useAppStore } from '../state/store';
+import { ACTIVE_STATUSES } from '../state/job';
 import type { QueueItem } from '../state/types';
 
 interface TranscriptEditorProps {
@@ -376,7 +377,7 @@ export function TranscriptEditor({ item }: TranscriptEditorProps) {
       >
         {rowCount === 0 ? (
           <p className="field-hint">
-            {job.status === 'running' || job.status === 'preparing'
+            {ACTIVE_STATUSES.includes(job.status)
               ? 'The transcript appears here as each part of the recording is processed.'
               : 'No speech has been transcribed yet.'}
           </p>
