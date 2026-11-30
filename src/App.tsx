@@ -15,7 +15,7 @@ import { ProcessingSettings } from './components/ProcessingSettings';
 import { QueueList } from './components/QueueList';
 import { SettingsDialog } from './components/SettingsDialog';
 import { TranscriptionOptions } from './components/TranscriptionOptions';
-import { TranscriptPreview } from './components/TranscriptPreview';
+import { TranscriptEditor } from './components/TranscriptEditor';
 import { useModelCacheStatus } from './hooks/useModelCache';
 import { useProbeQueue } from './hooks/useProbeQueue';
 import { useTheme } from './hooks/useTheme';
@@ -278,7 +278,7 @@ export function App() {
                     : `${shownItem.job.segments.length} segments`}
                 </span>
               </div>
-              <TranscriptPreview job={shownItem.job} />
+              <TranscriptEditor key={shownItem.id} item={shownItem} />
             </section>
           </>
         ) : null}
@@ -313,7 +313,8 @@ export function App() {
           refreshKey={items.map((item) => item.job.status).join()}
           onOpen={async (record) => {
             const segments = await persistence.segments(record.id);
-            restoreItems([recordToItem(record, segments, false)]);
+            const edits = await persistence.edits(record.id);
+            restoreItems([recordToItem(record, segments, false, edits)]);
             selectItem(record.id);
             setSettingsOpen(false);
           }}

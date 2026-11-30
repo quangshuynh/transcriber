@@ -1,4 +1,5 @@
 import type { InferenceDevice, ModelId } from '../lib/models/registry';
+import type { Edits } from '../lib/editor/edits';
 import type { TranscriptGap, TranscriptSegment } from '../lib/transcript/types';
 
 export type JobStatus =
@@ -36,6 +37,8 @@ export interface JobProgress {
 export interface JobState {
   status: JobStatus;
   segments: TranscriptSegment[];
+  /** The user's edits, keyed by segment id; the original text stays in `segments`. */
+  edits: Edits;
   /** Text of the window currently being decoded, not yet final. */
   partial: { text: string; startSec: number } | null;
   progress: JobProgress;
@@ -57,6 +60,7 @@ export function createJobState(totalSec: number | null = null): JobState {
   return {
     status: 'idle',
     segments: [],
+    edits: {},
     partial: null,
     progress: {
       runStartSec: 0,

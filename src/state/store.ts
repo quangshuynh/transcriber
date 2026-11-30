@@ -1,6 +1,15 @@
 import { create } from 'zustand';
 import { guessMediaKind } from '../lib/files/kinds';
 import { addFilesToQueue, moveInQueue, removeFromQueue, updateInQueue } from '../lib/jobs/queue';
+import {
+  EMPTY_HISTORY,
+  applyChanges,
+  recordOperation,
+  redo,
+  undo,
+  type EditHistory,
+  type EditOperation,
+} from '../lib/editor/edits';
 import type { Capabilities } from '../lib/gpu/capabilities';
 import type { ProbeResult } from '../lib/media/types';
 import { createId } from '../lib/util/id';
@@ -35,6 +44,11 @@ export interface AppState {
   /** Set when progress could not be saved (for example, storage is full). */
   persistenceError: string | null;
   setPersistenceError: (message: string | null) => void;
+  /** Undo and redo stacks per item (kept in memory only). */
+  editHistory: Record<string, EditHistory>;
+  applyEdit: (id: string, operation: EditOperation) => void;
+  undoEdit: (id: string) => void;
+  redoEdit: (id: string) => void;
   addFiles: (files: readonly File[]) => AddFilesSummary;
   removeItem: (id: string) => void;
   moveItem: (id: string, direction: -1 | 1) => void;
@@ -100,6 +114,48 @@ export const useAppStore = create<AppState>()((set, get) => ({
   persistenceError: null,
 
   setPersistenceError: (message) => set({ persistenceError: message }),
+
+  editHistory: {},
+
+  applyEdit: (id, operation) =>
+    set((state) => ({
+      items: updateInQueue(state.items, id, (item) => ({
+        ...item,
+        job: { ...item.job, edits: applyChanges(item.job.edits, operation.changes) },
+      })),
+      editHistory: {
+        ...state.editHistory,
+        [id]: recordOperation(state.editHistory[id] ?? EMPTY_HISTORY, operation),
+      },
+    })),
+
+  undoEdit: (id) =>
+    set((state) => {
+      const item = state.items.find((candidate) => candidate.id === id);
+      const result = item && undo(item.job.edits, state.editHistory[id] ?? EMPTY_HISTORY);
+      if (!item || !result) return {};
+      return {
+        items: updateInQueue(state.items, id, (current) => ({
+          ...current,
+          job: { ...current.job, edits: result.edits },
+        })),
+        editHistory: { ...state.editHistory, [id]: result.history },
+      };
+    }),
+
+  redoEdit: (id) =>
+    set((state) => {
+      const item = state.items.find((candidate) => candidate.id === id);
+      const result = item && redo(item.job.edits, state.editHistory[id] ?? EMPTY_HISTORY);
+      if (!item || !result) return {};
+      return {
+        items: updateInQueue(state.items, id, (current) => ({
+          ...current,
+          job: { ...current.job, edits: result.edits },
+        })),
+        editHistory: { ...state.editHistory, [id]: result.history },
+      };
+    }),
 
   updateJob: (id, update) =>
     set((state) => ({

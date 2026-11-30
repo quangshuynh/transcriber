@@ -10,11 +10,13 @@ import { identifyFile } from '../lib/storage/fingerprint';
 import {
   clearHistory,
   deleteJob,
+  loadEdits,
   loadJob,
   loadJobs,
   loadSegments,
   markInterruptedJobs,
   replaceSegments,
+  saveEdits,
   saveJob,
   saveWindow,
 } from '../lib/storage/jobs-repo';
@@ -30,7 +32,9 @@ export function getDb(): Promise<Db | null> {
   dbPromise ??=
     typeof indexedDB === 'undefined'
       ? Promise.resolve(null)
-      : openTranscriberDb().catch(() => null);
+      : openTranscriberDb(undefined, () => {
+          dbPromise = null;
+        }).catch(() => null);
   return dbPromise;
 }
 
@@ -143,6 +147,19 @@ export const persistence = {
     await guarded((db) => replaceSegments(db, itemId, segments));
   },
 
+  /** Stores the user's edits (called after typing pauses). */
+  async saveEdits(itemId: string, edits: Readonly<Record<string, string>>): Promise<void> {
+    await guarded(async (db) => {
+      // Edits are only kept for jobs that are stored.
+      if (await loadJob(db, itemId)) await saveEdits(db, itemId, edits);
+    });
+  },
+
+  async edits(itemId: string): Promise<Record<string, string>> {
+    const db = await getDb();
+    return db ? loadEdits(db, itemId).catch(() => ({})) : {};
+  },
+
   async remove(itemId: string): Promise<void> {
     const db = await getDb();
     if (db) await deleteJob(db, itemId).catch(() => undefined);
@@ -179,7 +196,8 @@ export const persistence = {
       const recovered: QueueItem[] = [];
       for (const record of unfinished) {
         const segments = await loadSegments(db, record.id);
-        recovered.push(recordToItem(record, segments, interrupted.includes(record)));
+        const edits = await loadEdits(db, record.id);
+        recovered.push(recordToItem(record, segments, interrupted.includes(record), edits));
       }
       return recovered;
     } catch {
@@ -193,6 +211,7 @@ export function recordToItem(
   record: JobRecord,
   segments: TranscriptSegment[],
   interrupted: boolean,
+  edits: Record<string, string> = {},
 ): QueueItem {
   const base = createJobState(record.totalSec);
   const statusMap: Record<StoredJobStatus, JobStatus> = {
@@ -222,6 +241,7 @@ export function recordToItem(
       ...base,
       status: statusMap[record.status],
       segments,
+      edits,
       gaps: record.gaps,
       silentRanges: record.silentRanges,
       language: record.detectedLanguage,

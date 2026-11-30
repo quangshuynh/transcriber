@@ -87,17 +87,35 @@ export async function loadSegments(db: Db, jobId: string): Promise<TranscriptSeg
 }
 
 export async function deleteJob(db: Db, jobId: string): Promise<void> {
-  const tx = db.transaction(['jobs', 'segments'], 'readwrite');
+  const tx = db.transaction(['jobs', 'segments', 'documents'], 'readwrite');
   await tx.objectStore('segments').delete(segmentRange(jobId));
+  await tx.objectStore('documents').delete(jobId);
   await tx.objectStore('jobs').delete(jobId);
   await tx.done;
 }
 
 export async function clearHistory(db: Db): Promise<void> {
-  const tx = db.transaction(['jobs', 'segments'], 'readwrite');
+  const tx = db.transaction(['jobs', 'segments', 'documents'], 'readwrite');
   await tx.objectStore('segments').clear();
+  await tx.objectStore('documents').clear();
   await tx.objectStore('jobs').clear();
   await tx.done;
+}
+
+export async function saveEdits(
+  db: Db,
+  jobId: string,
+  edits: Readonly<Record<string, string>>,
+): Promise<void> {
+  if (Object.keys(edits).length === 0) {
+    await db.delete('documents', jobId);
+    return;
+  }
+  await db.put('documents', { jobId, edits: { ...edits }, updatedAt: Date.now() });
+}
+
+export async function loadEdits(db: Db, jobId: string): Promise<Record<string, string>> {
+  return (await db.get('documents', jobId))?.edits ?? {};
 }
 
 /**

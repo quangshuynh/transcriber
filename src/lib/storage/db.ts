@@ -4,7 +4,7 @@ import type { MediaInfo } from '../media/types';
 import type { ModelId } from '../models/registry';
 
 export const DB_NAME = 'transcriber';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 /** Identity of the original file, used to check that a reselected file is the same one. */
 export interface FileIdentity {
@@ -61,6 +61,14 @@ export interface SegmentRecord extends TranscriptSegment {
   jobId: string;
 }
 
+/** The user's edits to a transcript, kept separately from the model's original text. */
+export interface DocumentRecord {
+  jobId: string;
+  /** Edited text per segment id. */
+  edits: Record<string, string>;
+  updatedAt: number;
+}
+
 export interface TranscriberDb extends DBSchema {
   jobs: {
     key: string;
@@ -72,6 +80,10 @@ export interface TranscriberDb extends DBSchema {
     key: [string, number, string];
     value: SegmentRecord;
   };
+  documents: {
+    key: string;
+    value: DocumentRecord;
+  };
 }
 
 export type Db = IDBPDatabase<TranscriberDb>;
@@ -80,7 +92,7 @@ export type Db = IDBPDatabase<TranscriberDb>;
  * Opens the database, creating or upgrading the schema. Each version's changes are applied in
  * order, so a browser that skipped versions still ends up with the current layout.
  */
-export function openTranscriberDb(name = DB_NAME): Promise<Db> {
+export function openTranscriberDb(name = DB_NAME, onVersionChange?: () => void): Promise<Db> {
   return openDB<TranscriberDb>(name, DB_VERSION, {
     upgrade(db, oldVersion) {
       if (oldVersion < 1) {
@@ -88,9 +100,15 @@ export function openTranscriberDb(name = DB_NAME): Promise<Db> {
         jobs.createIndex('byUpdated', 'updatedAt');
         db.createObjectStore('segments', { keyPath: ['jobId', 'start', 'id'] });
       }
+      if (oldVersion < 2) {
+        // Version 2: transcript edits are stored separately so the original text is kept.
+        db.createObjectStore('documents', { keyPath: 'jobId' });
+      }
     },
-    blocking() {
-      // Another tab is upgrading the schema; this connection must close so it can proceed.
+    blocking(_currentVersion, _blockedVersion, event) {
+      // Another tab is upgrading the schema: close so it can proceed, and reopen on next use.
+      (event.target as IDBDatabase).close();
+      onVersionChange?.();
     },
   });
 }
