@@ -1,16 +1,49 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Announcer } from './components/Announcer';
 import { Dialog } from './components/Dialog';
+import { DropZone } from './components/DropZone';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { PrivacyDetails, PrivacyNote } from './components/PrivacyNote';
+import { QueueList } from './components/QueueList';
 import { SettingsDialog } from './components/SettingsDialog';
 import { useTheme } from './hooks/useTheme';
+import { useWindowFileDrop } from './hooks/useWindowFileDrop';
+import { announce } from './lib/announcer';
+import { useAppStore } from './state/store';
+
+function describeAdded(added: number, duplicates: number): string {
+  const parts: string[] = [];
+  if (added > 0) parts.push(added === 1 ? 'Added 1 file.' : `Added ${added} files.`);
+  if (duplicates > 0) {
+    parts.push(
+      duplicates === 1
+        ? '1 file was already in the queue.'
+        : `${duplicates} files were already in the queue.`,
+    );
+  }
+  return parts.join(' ');
+}
 
 export function App() {
   const { preference, setPreference } = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+
+  const items = useAppStore((state) => state.items);
+  const addFiles = useAppStore((state) => state.addFiles);
+  const removeItem = useAppStore((state) => state.removeItem);
+  const clearQueue = useAppStore((state) => state.clearQueue);
+
+  const handleFiles = useCallback(
+    (files: File[]) => {
+      const { added, duplicates } = addFiles(files);
+      announce(describeAdded(added.length, duplicates.length));
+    },
+    [addFiles],
+  );
+
+  const dragging = useWindowFileDrop(handleFiles);
 
   return (
     <>
@@ -31,6 +64,21 @@ export function App() {
             Transcribe video and audio files directly on your device.
           </p>
         </section>
+
+        <DropZone onFiles={handleFiles} dragging={dragging} compact={items.length > 0} />
+
+        <QueueList
+          items={items}
+          onRemove={(id) => {
+            removeItem(id);
+            announce('File removed from the queue.');
+          }}
+          onClear={() => {
+            clearQueue();
+            announce('Queue cleared.');
+          }}
+        />
+
         <PrivacyNote onShowDetails={() => setPrivacyOpen(true)} />
       </main>
       <Footer onShowPrivacy={() => setPrivacyOpen(true)} />
