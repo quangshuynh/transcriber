@@ -35,6 +35,11 @@ export default defineConfig([
     rules: { 'no-console': 'off' },
   },
   {
+    // Playwright fixtures receive a function conventionally named "use"; it is not React's use().
+    files: ['tests/e2e/**/*.ts', 'tests/browser/**/*.ts'],
+    rules: { 'react-hooks/rules-of-hooks': 'off' },
+  },
+  {
     files: ['**/*.{js,mjs}'],
     ignores: ['public/**'],
     extends: [js.configs.recommended],
