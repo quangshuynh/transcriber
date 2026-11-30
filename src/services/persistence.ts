@@ -23,6 +23,7 @@ import {
 import type { TranscriptSegment } from '../lib/transcript/types';
 import { createJobState, type JobState, type JobStatus } from '../state/job';
 import { useAppStore } from '../state/store';
+import { liveJobIds } from './job-locks';
 import type { QueueItem } from '../state/types';
 
 let dbPromise: Promise<Db | null> | null = null;
@@ -189,9 +190,10 @@ export const persistence = {
     const db = await getDb();
     if (!db) return [];
     try {
-      const interrupted = await markInterruptedJobs(db);
-      const unfinished = (await loadJobs(db)).filter((record) =>
-        ['interrupted', 'paused'].includes(record.status),
+      const live = await liveJobIds();
+      const interrupted = await markInterruptedJobs(db, live);
+      const unfinished = (await loadJobs(db)).filter(
+        (record) => !live.has(record.id) && ['interrupted', 'paused'].includes(record.status),
       );
       const recovered: QueueItem[] = [];
       for (const record of unfinished) {

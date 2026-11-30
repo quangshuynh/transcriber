@@ -124,6 +124,14 @@ describe('job storage', () => {
     expect((await loadJob(db, 'done'))?.status).toBe('completed');
   });
 
+  it('leaves jobs that are running in another tab alone', async () => {
+    await saveJob(db, record('elsewhere', { status: 'running' }));
+    await saveJob(db, record('crashed', { status: 'running' }));
+    const interrupted = await markInterruptedJobs(db, new Set(['elsewhere']));
+    expect(interrupted.map((job) => job.id)).toEqual(['crashed']);
+    expect((await loadJob(db, 'elsewhere'))?.status).toBe('running');
+  });
+
   it('preserves Unicode text exactly', async () => {
     await saveJob(db, record('a'));
     const text = 'Grüße aus Köln — 東京 — مرحبا 👋';
