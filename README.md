@@ -102,6 +102,9 @@ codecs that Safari includes, so its results say little about Safari.
   about 23 ms late. MP4, M4A, and the other containers are exact.
 - Models are downloaded from the Hugging Face Hub, which must be reachable the first time.
 - Browsers may delete stored models and saved transcripts when the device runs low on space.
+- If the model stops responding without an error (for example, a GPU driver hang that the browser
+  does not report as a lost device), later transcriptions wait for it. Reloading the page
+  recovers, and saved progress is kept.
 
 ## Development
 
