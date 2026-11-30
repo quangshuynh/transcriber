@@ -27,7 +27,8 @@ cache.
 - **Media worker.** Inspects files and extracts audio. Each job gets its own worker, which is
   terminated when the job ends or is cancelled, so a stuck decoder can never hold up the page.
 - **Inference worker.** Loads the model once and keeps it between jobs. It falls back from the GPU
-  to the CPU when WebGPU is missing, the GPU runs out of memory, or the device is lost.
+  to the CPU when WebGPU is missing, the GPU runs out of memory, or the device is lost. It handles
+  one request at a time: a cancelled window can still be finishing, so the next one waits for it.
 
 Workers communicate through a small request/response protocol (`src/lib/workers`) with request
 ids, cancellation, timeouts, and transferable buffers, so audio is moved rather than copied.
@@ -92,7 +93,8 @@ reference implementation, with additional safeguards:
 - **Failures.** A window that fails is retried up to three times; after that it is recorded as a
   gap and processing continues. Gaps can be retried later without redoing anything else; a gap
   being retried shrinks as its windows are transcribed, so pausing or cancelling the retry never
-  loses the record of what is still missing. A job with gaps is never reported as complete.
+  loses the record of what is still missing, and a window that fails again becomes a gap of its
+  own. A job with gaps is never reported as complete.
 - **Word timestamps (optional).** Computed from cross-attention with dynamic time warping, using
   the timestamped ONNX exports of each model.
 
@@ -133,8 +135,10 @@ Each finished window's segments and the new checkpoint are written in one transa
 can never leave segments without a checkpoint or the reverse. Media files are never stored.
 
 When the page is opened again, jobs that were running are marked interrupted and offered for
-recovery. A running job holds a Web Lock, so a second tab leaves it alone instead of offering to
-resume or discard it. Continuing requires the original file: it is selected again (or reopened from a
+recovery. A job belongs to the tab that has it in its list: that tab holds a Web Lock for the job
+until the job leaves the list or the tab closes. Other tabs do not recover, open, run, or delete
+it, so two tabs never write the same transcript. Recovery waits briefly for a page that is
+reloading to let go of its jobs. Continuing requires the original file: it is selected again (or reopened from a
 remembered file handle, if the user allowed that) and verified by size and a SHA-256 fingerprint
 of its first and last mebibyte before work resumes at the checkpoint.
 
