@@ -82,6 +82,11 @@ export interface JobState {
   task: 'transcribe' | 'translate' | null;
   device: InferenceDevice | null;
   error: string | null;
+  /**
+   * Set when part of this job could not be stored (storage full or unavailable): its transcript
+   * exists only in this page until it is downloaded.
+   */
+  saveError: string | null;
   /** Shown while working, e.g. "Retrying 00:12:00–00:12:30". */
   note: string | null;
   startedAt: number | null;
@@ -116,6 +121,7 @@ export function createJobState(totalSec: number | null = null): JobState {
     task: null,
     device: null,
     error: null,
+    saveError: null,
     note: null,
     startedAt: null,
     finishedAt: null,

@@ -381,6 +381,7 @@ describe('queue', () => {
     const finishJob = vi.spyOn(persistence, 'finishJob').mockImplementation(async (id, saved) => {
       order.push(`save ${id} as ${saved.status} with ${saved.segments.length} segments`);
       if (id === 'a') await saving.opened;
+      return 'saved';
     });
     const open = vi.mocked(ExtractionClient.open);
     const openNormally = open.getMockImplementation()!;
@@ -412,6 +413,7 @@ describe('queue', () => {
   it('keeps going when a transcript cannot be finalized, and keeps its text', async () => {
     const finishJob = vi.spyOn(persistence, 'finishJob').mockImplementation(async (id) => {
       if (id === 'a') throw new Error('The transcript could not be assembled.');
+      return 'saved';
     });
     try {
       controller().startQueue();
@@ -423,6 +425,48 @@ describe('queue', () => {
       expect(texts('a')).toEqual(['window at 0', 'window at 30', 'window at 60']);
     } finally {
       finishJob.mockRestore();
+    }
+  });
+
+  it('marks a transcript that could not be saved, and still moves on', async () => {
+    useAppStore.getState().updateSettings({ persistHistory: true });
+    const spies = [
+      vi.spyOn(persistence, 'startJob').mockResolvedValue('saved'),
+      vi.spyOn(persistence, 'saveWindow').mockResolvedValue('saved'),
+      vi
+        .spyOn(persistence, 'finishJob')
+        .mockImplementation(async (id) => (id === 'a' ? 'failed' : 'saved')),
+    ];
+    try {
+      controller().startQueue();
+      await waitFor(() => job('b').status === 'completed');
+      expect(job('a').status).toBe('completed');
+      expect(job('a').saveError).toMatch(/not saved in this browser/);
+      expect(job('b').saveError).toBeNull();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('marks a file whose progress could not be saved while it was transcribed', async () => {
+    useAppStore.getState().updateSettings({ persistHistory: true });
+    const spies = [
+      vi.spyOn(persistence, 'startJob').mockResolvedValue('saved'),
+      vi
+        .spyOn(persistence, 'saveWindow')
+        .mockImplementation(async (id, _segments, current) =>
+          id === 'a' && current.progress.processedSec === 60 ? 'failed' : 'saved',
+        ),
+      vi.spyOn(persistence, 'finishJob').mockResolvedValue('saved'),
+    ];
+    try {
+      controller().startQueue();
+      await waitFor(() => job('b').status === 'completed');
+      // A later successful save does not mean the earlier part was stored.
+      expect(job('a').saveError).toMatch(/not saved in this browser/);
+      expect(job('b').saveError).toBeNull();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
     }
   });
 

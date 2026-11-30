@@ -84,22 +84,37 @@ function jobSettingsOf(settings: StoredJobSettings | null): JobSettings | null {
   };
 }
 
-/** Runs a write, reporting (once) instead of throwing if storage fails, e.g. when it is full. */
-async function guarded(action: (db: Db) => Promise<void>): Promise<void> {
-  if (!enabled()) return;
+/**
+ * What happened to a write: stored, not attempted because saving is turned off, or failed (the
+ * browser's storage is full or unavailable).
+ */
+export type SaveResult = 'saved' | 'off' | 'failed';
+
+/** Runs a write, reporting instead of throwing if storage fails, e.g. when it is full. */
+async function guarded(action: (db: Db) => Promise<void>): Promise<SaveResult> {
+  if (!enabled()) return 'off';
   const db = await getDb();
-  if (!db) return;
+  if (!db) {
+    useAppStore
+      .getState()
+      .setPersistenceError(
+        'This browser does not allow saving, so transcripts are kept only while this page is open. Download them to keep them.',
+      );
+    return 'failed';
+  }
   try {
     await action(db);
+    return 'saved';
   } catch (error) {
     const quota = error instanceof DOMException && error.name === 'QuotaExceededError';
     useAppStore
       .getState()
       .setPersistenceError(
         quota
-          ? 'Browser storage is full, so progress is no longer being saved. Transcription continues, but it cannot be recovered after a reload.'
-          : 'Progress could not be saved in this browser. Transcription continues, but it cannot be recovered after a reload.',
+          ? 'Browser storage is full, so progress is no longer being saved. Transcription continues, but download finished transcripts to keep them.'
+          : 'Progress could not be saved in this browser. Transcription continues, but download finished transcripts to keep them.',
       );
+    return 'failed';
   }
 }
 
@@ -158,8 +173,8 @@ function queueLayout(items: readonly QueueItem[]): string {
 
 export const persistence = {
   /** Creates (or refreshes) the stored record when a job starts or resumes. */
-  async startJob(item: QueueItem, settings: JobSettings): Promise<void> {
-    await guarded(async (db) => {
+  async startJob(item: QueueItem, settings: JobSettings): Promise<SaveResult> {
+    return guarded(async (db) => {
       if (item.probe.status !== 'ready' || !item.file) return;
       const known = await loadJob(db, item.id);
       const identity = known?.file ?? (await identifyFile(item.file));
@@ -186,13 +201,13 @@ export const persistence = {
     itemId: string,
     segments: readonly TranscriptSegment[],
     job: JobState,
-  ): Promise<void> {
-    await guarded((db) => saveWindow(db, itemId, segments, checkpointOf(job)));
+  ): Promise<SaveResult> {
+    return guarded((db) => saveWindow(db, itemId, segments, checkpointOf(job)));
   },
 
   /** Records a status change (pause, cancellation, failure). */
-  async saveStatus(itemId: string, job: JobState): Promise<void> {
-    await guarded(async (db) => {
+  async saveStatus(itemId: string, job: JobState): Promise<SaveResult> {
+    return guarded(async (db) => {
       await updateJob(db, itemId, (record) => ({
         ...record,
         ...checkpointOf(job),
@@ -206,13 +221,13 @@ export const persistence = {
    * before it starts the next file, so a finished transcript is stored before anything else
    * happens. Its segments were stored window by window.
    */
-  async finishJob(itemId: string, job: JobState): Promise<void> {
-    await this.saveStatus(itemId, job);
+  async finishJob(itemId: string, job: JobState): Promise<SaveResult> {
+    return this.saveStatus(itemId, job);
   },
 
   /** Discards a job's transcript and progress, keeping its place in the queue. */
-  async resetJob(itemId: string): Promise<void> {
-    await guarded((db) => resetJob(db, itemId));
+  async resetJob(itemId: string): Promise<SaveResult> {
+    return guarded((db) => resetJob(db, itemId));
   },
 
   /**

@@ -71,6 +71,11 @@ export function JobProgress({ item, filesRemaining, actions }: JobProgressProps)
           {job.error}
         </p>
       ) : null}
+      {job.saveError ? (
+        <p className="notice notice--warning" role="alert" data-testid="save-error">
+          {job.saveError}
+        </p>
+      ) : null}
 
       <dl className="stats">
         <div>

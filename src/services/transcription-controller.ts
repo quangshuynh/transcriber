@@ -30,7 +30,7 @@ import type { QueueItem } from '../state/types';
 import { effectiveModelId, getEngineManager } from './engine';
 import { ExtractionClient } from './extraction-client';
 import { claimJob } from './job-locks';
-import { persistence } from './persistence';
+import { persistence, type SaveResult } from './persistence';
 
 /** The one job the queue is working on. */
 interface ActiveRun {
@@ -83,6 +83,19 @@ function trackDuration(item: QueueItem): number | null {
 
 function findItem(itemId: string): QueueItem | undefined {
   return useAppStore.getState().items.find((candidate) => candidate.id === itemId);
+}
+
+const NOT_SAVED = 'This transcript is not saved in this browser. Download it to keep it.';
+
+/**
+ * Marks a job when part of it could not be stored, so its transcript is not lost unnoticed. The
+ * mark stays (a later successful save does not bring back what was missed) until Start over.
+ */
+function noteSave(itemId: string, result: SaveResult): void {
+  if (result !== 'failed') return;
+  useAppStore
+    .getState()
+    .updateJob(itemId, (job) => (job.saveError ? job : { ...job, saveError: NOT_SAVED }));
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -269,7 +282,9 @@ export class TranscriptionController {
         : job.progress,
     }));
     const cancelled = findItem(itemId)?.job;
-    if (cancelled) void persistence.saveStatus(itemId, cancelled);
+    if (cancelled) {
+      void persistence.saveStatus(itemId, cancelled).then((result) => noteSave(itemId, result));
+    }
     if (active) this.pump();
   }
 
@@ -487,7 +502,7 @@ export class TranscriptionController {
       if (this.active !== active) return;
       this.transitionRun(active, 'start', { device });
       const started = findItem(itemId);
-      if (started) await persistence.startJob(started, settings);
+      if (started) noteSave(itemId, await persistence.startJob(started, settings));
       if (this.active !== active) return;
       const outcome =
         mode === 'retry-gaps'
@@ -506,7 +521,8 @@ export class TranscriptionController {
       this.transitionRun(active, 'fail', { partial: null, error: message, finishedAt: Date.now() });
       const failed = findItem(itemId);
       // The other tab's saved copy is left as it is.
-      if (failed && !openElsewhere) await persistence.saveStatus(itemId, failed.job);
+      if (failed && !openElsewhere)
+        noteSave(itemId, await persistence.saveStatus(itemId, failed.job));
       announce(`${sanitizeDisplayName(failed?.name ?? '')} failed: ${message}`, 'assertive');
     }
   }
@@ -688,7 +704,7 @@ export class TranscriptionController {
     if (outcome.status === 'paused') {
       this.transitionRun(active, 'paused', { ...shared, finishedAt: null });
       const paused = findItem(itemId)?.job;
-      if (paused) await persistence.saveStatus(itemId, paused);
+      if (paused) noteSave(itemId, await persistence.saveStatus(itemId, paused));
       announce(`${name}: paused.`);
       return;
     }
@@ -699,11 +715,12 @@ export class TranscriptionController {
     this.transitionRun(active, 'finalize', shared);
     const finalizing = findItem(itemId)?.job;
     if (!finalizing) return;
-    await persistence.finishJob(itemId, {
+    const saved = await persistence.finishJob(itemId, {
       ...finalizing,
       status: complete ? 'completed' : 'incomplete',
       finishedAt,
     });
+    noteSave(itemId, saved);
     if (this.active !== active) return;
     this.transitionRun(active, complete ? 'complete' : 'complete-with-gaps', {
       finishedAt,
@@ -760,7 +777,8 @@ export class TranscriptionController {
       measuredWindows: queue.measuredWindows + (report.skippedSilence ? 0 : 1),
     }));
     const job = findItem(active.itemId)?.job;
-    if (job) await persistence.saveWindow(active.itemId, report.segments, job);
+    if (job)
+      noteSave(active.itemId, await persistence.saveWindow(active.itemId, report.segments, job));
   }
 
   /**

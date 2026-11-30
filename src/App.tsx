@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { TriangleExclamationPoint } from 'lucide-react';
 import { Announcer } from './components/Announcer';
 import { ConfirmDialog, type Confirmation } from './components/ConfirmDialog';
 import { Dialog } from './components/Dialog';
@@ -262,6 +263,13 @@ export function App() {
               }
             : {})}
         />
+
+        {persistenceError ? (
+          <p className="notice notice--warning" role="alert" data-testid="storage-warning">
+            <TriangleExclamationPoint size={16} aria-hidden="true" />
+            <span>{persistenceError}</span>
+          </p>
+        ) : null}
 
         <QueueList
           items={items}
