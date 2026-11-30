@@ -1,0 +1,116 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import type { TranscriptGap, TranscriptSegment } from '../transcript/types';
+import type { MediaInfo } from '../media/types';
+import type { InferenceDevice, ModelId } from '../models/registry';
+
+export const DB_NAME = 'transcriber';
+export const DB_VERSION = 2;
+
+/** Identity of the original file, used to check that a reselected file is the same one. */
+export interface FileIdentity {
+  name: string;
+  size: number;
+  lastModified: number;
+  type: string;
+  /** SHA-256 of the first and last megabyte plus the size; null until computed. */
+  fingerprint: string | null;
+}
+
+export type StoredJobStatus =
+  | 'queued'
+  | 'running'
+  | 'paused'
+  | 'interrupted'
+  | 'completed'
+  | 'incomplete'
+  | 'failed'
+  | 'cancelled';
+
+export interface JobRecord {
+  id: string;
+  /** Record layout version, for migrating old records. */
+  schemaVersion: 1;
+  file: FileIdentity;
+  /** Media details captured when the job started, so a recovered job can be shown without the file. */
+  media: MediaInfo;
+  trackId: number;
+  settings: {
+    modelId: ModelId;
+    language: string;
+    task: 'transcribe' | 'translate';
+    wordTimestamps: boolean;
+  };
+  status: StoredJobStatus;
+  /** Device the model last ran on (absent in records saved by older versions). */
+  device?: InferenceDevice | null;
+  /** Everything before this media time is transcribed and stored. */
+  processedSec: number;
+  totalSec: number | null;
+  contextTokens: number[];
+  detectedLanguage: string | null;
+  gaps: TranscriptGap[];
+  silentRanges: [number, number][];
+  windowsDone: number;
+  activeMs: number;
+  createdAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+  /** Persistent handle to the file (File System Access API), only when the user allowed it. */
+  fileHandle?: FileSystemFileHandle;
+}
+
+export interface SegmentRecord extends TranscriptSegment {
+  jobId: string;
+}
+
+/** The user's edits to a transcript, kept separately from the model's original text. */
+export interface DocumentRecord {
+  jobId: string;
+  /** Edited text per segment id. */
+  edits: Record<string, string>;
+  updatedAt: number;
+}
+
+export interface TranscriberDb extends DBSchema {
+  jobs: {
+    key: string;
+    value: JobRecord;
+    indexes: { byUpdated: number };
+  };
+  segments: {
+    /** [jobId, start, id]: a key range over one job returns its segments in time order. */
+    key: [string, number, string];
+    value: SegmentRecord;
+  };
+  documents: {
+    key: string;
+    value: DocumentRecord;
+  };
+}
+
+export type Db = IDBPDatabase<TranscriberDb>;
+
+/**
+ * Opens the database, creating or upgrading the schema. Each version's changes are applied in
+ * order, so a browser that skipped versions still ends up with the current layout.
+ */
+export function openTranscriberDb(name = DB_NAME, onVersionChange?: () => void): Promise<Db> {
+  return openDB<TranscriberDb>(name, DB_VERSION, {
+    upgrade(db, oldVersion) {
+      if (oldVersion < 1) {
+        const jobs = db.createObjectStore('jobs', { keyPath: 'id' });
+        jobs.createIndex('byUpdated', 'updatedAt');
+        db.createObjectStore('segments', { keyPath: ['jobId', 'start', 'id'] });
+      }
+      if (oldVersion < 2) {
+        // Version 2: transcript edits are stored separately so the original text is kept.
+        db.createObjectStore('documents', { keyPath: 'jobId' });
+      }
+    },
+    blocking(_currentVersion, _blockedVersion, event) {
+      // Another tab is upgrading the schema: close so it can proceed, and reopen on next use.
+      (event.target as IDBDatabase).close();
+      onVersionChange?.();
+    },
+  });
+}

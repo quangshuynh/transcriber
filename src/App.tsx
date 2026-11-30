@@ -1,0 +1,440 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Announcer } from './components/Announcer';
+import { ConfirmDialog, type Confirmation } from './components/ConfirmDialog';
+import { Dialog } from './components/Dialog';
+import { ExportPanel } from './components/ExportPanel';
+import { DropZone } from './components/DropZone';
+import { Footer } from './components/Footer';
+import { Header } from './components/Header';
+import { HistorySettings } from './components/HistorySettings';
+import { RecoveryBanner } from './components/RecoveryBanner';
+import { JobControls } from './components/JobControls';
+import { JobProgress } from './components/JobProgress';
+import { ModelManager } from './components/ModelManager';
+import { ModelStatus } from './components/ModelStatus';
+import { PrivacyDetails, PrivacyNote } from './components/PrivacyNote';
+import { ProcessingSettings } from './components/ProcessingSettings';
+import { QueueList } from './components/QueueList';
+import { SettingsDialog } from './components/SettingsDialog';
+import { TranscriptionOptions } from './components/TranscriptionOptions';
+import { TranscriptEditor } from './components/TranscriptEditor';
+import { useModelCacheStatus } from './hooks/useModelCache';
+import { useProbeQueue } from './hooks/useProbeQueue';
+import { useTheme } from './hooks/useTheme';
+import { useWindowFileDrop } from './hooks/useWindowFileDrop';
+import { announce } from './lib/announcer';
+import {
+  addFilesButton,
+  firstButton,
+  focusAfterRender,
+  mainLandmark,
+  primaryAction,
+} from './lib/focus';
+import { sanitizeDisplayName } from './lib/text/sanitize';
+import { detectCapabilities } from './lib/gpu/capabilities';
+import { classifyInferenceError } from './lib/gpu/errors';
+import type { ModelId } from './lib/models/registry';
+import { effectiveDevice, effectiveModelId, getEngineManager } from './services/engine';
+import { ACTIVE_STATUSES } from './state/job';
+import { isItemReady } from './state/selectors';
+import { useAppStore } from './state/store';
+import { transcriptionController } from './services/transcription-controller';
+import { claimJob, syncJobClaims } from './services/job-locks';
+import { persistence, recordToItem } from './services/persistence';
+import { ensureFile } from './services/recovery';
+import { pickFilesWithHandles, supportsFileHandles } from './services/file-access';
+import type { QueueItem } from './state/types';
+
+function describeAdded(added: number, duplicates: number): string {
+  const parts: string[] = [];
+  if (added > 0) parts.push(added === 1 ? 'Added 1 file.' : `Added ${added} files.`);
+  if (duplicates > 0) {
+    parts.push(
+      duplicates === 1
+        ? '1 file was already in the queue.'
+        : `${duplicates} files were already in the queue.`,
+    );
+  }
+  return parts.join(' ');
+}
+
+export function App() {
+  const { preference, setPreference } = useTheme();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+
+  const items = useAppStore((state) => state.items);
+  const addFiles = useAppStore((state) => state.addFiles);
+  const removeItem = useAppStore((state) => state.removeItem);
+  const selectTrack = useAppStore((state) => state.selectTrack);
+  const settings = useAppStore((state) => state.settings);
+  const updateSettings = useAppStore((state) => state.updateSettings);
+  const capabilities = useAppStore((state) => state.capabilities);
+  const setCapabilities = useAppStore((state) => state.setCapabilities);
+  const engine = useAppStore((state) => state.engine);
+  const selectedItemId = useAppStore((state) => state.selectedItemId);
+  const selectItem = useAppStore((state) => state.selectItem);
+  const restoreItems = useAppStore((state) => state.restoreItems);
+  const attachFile = useAppStore((state) => state.attachFile);
+  const persistenceError = useAppStore((state) => state.persistenceError);
+  const recoverable = items.filter((item) => item.recovered && item.job.status === 'paused');
+
+  // The jobs in this tab's list belong to it, so other tabs leave them alone (see job-locks).
+  const itemIds = items.map((item) => item.id).join('\n');
+  useEffect(() => {
+    syncJobClaims(itemIds === '' ? [] : itemIds.split('\n'));
+  }, [itemIds]);
+
+  useEffect(() => {
+    let active = true;
+    void persistence.recover().then((recovered) => {
+      if (!active || recovered.length === 0) return;
+      restoreItems(recovered);
+      announce(
+        recovered.length === 1
+          ? 'An unfinished transcription was recovered.'
+          : `${recovered.length} unfinished transcriptions were recovered.`,
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [restoreItems]);
+
+  // Every way of restarting work first makes sure the original file is available and verified
+  // (jobs recovered or reopened from history have none until it is selected again).
+  const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'continue' | 'retry') => {
+    if (!(await ensureFile(item))) return;
+    if (mode === 'resume') transcriptionController.resume(item.id);
+    else if (mode === 'continue') transcriptionController.continueJob(item.id);
+    else transcriptionController.retryFailed(item.id);
+  }, []);
+  const busy = items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
+  const startable = items.filter((item) => isItemReady(item) && item.job.status === 'idle');
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  const shownItem =
+    items.find((item) => item.id === selectedItemId) ??
+    items.find((item) => item.job.status !== 'idle') ??
+    null;
+  const filesRemaining = items.filter((item) => ACTIVE_STATUSES.includes(item.job.status)).length;
+  const modelId = capabilities ? effectiveModelId(settings, capabilities) : null;
+  const device = capabilities ? effectiveDevice(settings, capabilities) : null;
+  const cacheStatus = useModelCacheStatus(modelId, device, capabilities, engine.status);
+
+  const loadModel = useCallback(
+    (id: ModelId) => {
+      if (!capabilities) return;
+      getEngineManager()
+        .ensure(id, settings.device, capabilities)
+        .then((used) => announce(`Model ready on the ${used === 'webgpu' ? 'GPU' : 'CPU'}.`))
+        .catch((error: unknown) => {
+          announce(classifyInferenceError(error).message, 'assertive');
+        });
+    },
+    [capabilities, settings.device],
+  );
+
+  useProbeQueue();
+
+  useEffect(() => {
+    let active = true;
+    void detectCapabilities().then((detected) => {
+      if (active) setCapabilities(detected);
+    });
+    return () => {
+      active = false;
+    };
+  }, [setCapabilities]);
+
+  const handleFiles = useCallback(
+    (files: File[]) => {
+      const { added, duplicates } = addFiles(files);
+      announce(describeAdded(added.length, duplicates.length));
+    },
+    [addFiles],
+  );
+
+  const dragging = useWindowFileDrop(handleFiles);
+
+  return (
+    <>
+      <a className="skip-link" href="#main">
+        Skip to main content
+      </a>
+      <Header
+        themePreference={preference}
+        onThemeChange={setPreference}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+      <main id="main" className="page" tabIndex={-1}>
+        <section className="intro" aria-labelledby="page-title">
+          <h1 id="page-title" className="intro__title">
+            Video to text, privately.
+          </h1>
+          <p className="intro__subtitle">
+            Transcribe video and audio files directly on your device.
+          </p>
+          <PrivacyNote onShowDetails={() => setPrivacyOpen(true)} />
+        </section>
+
+        <RecoveryBanner
+          items={recoverable}
+          onResume={(item) => void resumeItem(item, 'resume')}
+          onShow={(item) => selectItem(item.id)}
+          onDiscard={(item) => {
+            void persistence.remove(item.id);
+            removeItem(item.id);
+            announce('Saved progress discarded.');
+            focusAfterRender(
+              () => document.querySelector<HTMLElement>('.recovery button'),
+              addFilesButton,
+              mainLandmark,
+            );
+          }}
+        />
+
+        <DropZone
+          onFiles={handleFiles}
+          dragging={dragging}
+          compact={items.length > 0}
+          {...(settings.rememberFileAccess && settings.persistHistory && supportsFileHandles()
+            ? {
+                onChooseFiles: () => {
+                  void pickFilesWithHandles().then((picked) => {
+                    if (!picked) return;
+                    const { added } = addFiles(picked.map((entry) => entry.file));
+                    for (const item of added) {
+                      const match = picked.find((entry) => entry.file === item.file);
+                      if (match) attachFile(item.id, match.file, match.handle);
+                    }
+                    announce(describeAdded(added.length, picked.length - added.length));
+                  });
+                },
+              }
+            : {})}
+        />
+
+        <QueueList
+          items={items}
+          onRemove={(id) => {
+            const item = items.find((candidate) => candidate.id === id);
+            const remove = () => {
+              removeItem(id);
+              announce('File removed from the queue.');
+            };
+            // Without saved history, removing a transcribed file loses its transcript.
+            if (item && !settings.persistHistory && item.job.segments.length > 0) {
+              setConfirmation({
+                title: `Remove ${sanitizeDisplayName(item.name)}?`,
+                description:
+                  'Its transcript is not saved in this browser and will be lost unless you download it first.',
+                confirmLabel: 'Remove',
+                cancelLabel: 'Keep file',
+                onConfirm: () => {
+                  remove();
+                  focusAfterRender(
+                    () => document.querySelector<HTMLElement>('[data-remove]:not([disabled])'),
+                    addFilesButton,
+                    mainLandmark,
+                  );
+                },
+              });
+              return;
+            }
+            remove();
+          }}
+          onClear={() => {
+            const clear = (message: string) => {
+              transcriptionController.clearQueue();
+              announce(message);
+              focusAfterRender(addFilesButton, mainLandmark);
+            };
+            if (busy) {
+              setConfirmation({
+                title: 'Stop and clear the list?',
+                description: 'Transcription is still running. Clearing the list stops it.',
+                confirmLabel: 'Stop and clear',
+                cancelLabel: 'Keep working',
+                onConfirm: () => clear('Transcription stopped and queue cleared.'),
+              });
+              return;
+            }
+            if (!settings.persistHistory && items.some((item) => item.job.segments.length > 0)) {
+              setConfirmation({
+                title: 'Clear the list?',
+                description:
+                  'Transcripts are not saved in this browser, so any you have not downloaded will be lost.',
+                confirmLabel: 'Clear list',
+                cancelLabel: 'Keep files',
+                onConfirm: () => clear('Queue cleared.'),
+              });
+              return;
+            }
+            clear('Queue cleared.');
+          }}
+          onSelectTrack={selectTrack}
+          selectedItemId={shownItem?.id ?? null}
+          onSelect={selectItem}
+        />
+
+        <TranscriptionOptions
+          settings={settings}
+          capabilities={capabilities}
+          cacheStatus={cacheStatus}
+          disabled={busy}
+          onChange={updateSettings}
+        >
+          <ModelStatus
+            engine={
+              engine.status === 'ready' && engine.modelId !== modelId
+                ? { ...engine, status: 'idle' }
+                : engine
+            }
+            onRetry={engine.modelId ? () => loadModel(engine.modelId as ModelId) : undefined}
+          />
+          <div className="options__actions">
+            <button
+              type="button"
+              className="button button--primary button--large"
+              data-primary-action
+              disabled={!capabilities || startable.length === 0}
+              onClick={() => {
+                transcriptionController.start();
+                announce('Transcription started.');
+                // This button is disabled once every file has started; continue from the
+                // job's controls rather than losing focus.
+                focusAfterRender(
+                  () => firstButton(document.querySelector('[aria-label^="Controls for"]')),
+                  mainLandmark,
+                );
+              }}
+            >
+              {startable.length > 1 ? `Transcribe ${startable.length} files` : 'Transcribe'}
+            </button>
+            {items.length === 0 ? (
+              <p className="field-hint">Add a video or audio file to start.</p>
+            ) : startable.length === 0 && !busy ? (
+              <p className="field-hint">Every file in the list has been processed.</p>
+            ) : null}
+          </div>
+        </TranscriptionOptions>
+
+        {shownItem ? (
+          <>
+            <JobProgress
+              item={shownItem}
+              filesRemaining={filesRemaining}
+              actions={
+                <JobControls
+                  job={shownItem.job}
+                  fileName={shownItem.name}
+                  onPause={() => transcriptionController.pause(shownItem.id)}
+                  onResume={() => void resumeItem(shownItem, 'resume')}
+                  onCancel={() => {
+                    transcriptionController.cancel(shownItem.id);
+                    announce('Transcription cancelled.');
+                  }}
+                  onContinue={() => void resumeItem(shownItem, 'continue')}
+                  onRetryFailed={() => void resumeItem(shownItem, 'retry')}
+                  onStartOver={() => {
+                    const id = shownItem.id;
+                    const startOver = () => {
+                      transcriptionController.reset(id);
+                      announce('Transcript cleared. Select Transcribe to start again.');
+                      focusAfterRender(primaryAction, mainLandmark);
+                    };
+                    if (shownItem.job.segments.length === 0) {
+                      startOver();
+                      return;
+                    }
+                    const edited = Object.keys(shownItem.job.edits).length > 0;
+                    setConfirmation({
+                      title: 'Start over?',
+                      description: `This deletes the transcript of ${sanitizeDisplayName(shownItem.name)}${edited ? ', including your edits,' : ''} so the file can be transcribed again. Download it first if you want to keep it.`,
+                      confirmLabel: 'Delete transcript',
+                      cancelLabel: 'Keep transcript',
+                      onConfirm: startOver,
+                    });
+                  }}
+                />
+              }
+            />
+            <section className="panel transcript" aria-labelledby="transcript-title">
+              <div className="section-heading">
+                <h2 id="transcript-title" className="section-heading__title">
+                  Transcript
+                </h2>
+                <span className="section-heading__meta">
+                  {shownItem.job.segments.length === 1
+                    ? '1 segment'
+                    : `${shownItem.job.segments.length} segments`}
+                </span>
+              </div>
+              <TranscriptEditor key={shownItem.id} item={shownItem} />
+            </section>
+            {shownItem.job.status !== 'idle' ? (
+              <ExportPanel
+                key={`export-${shownItem.id}`}
+                item={shownItem}
+                completedItems={items.filter((item) => item.job.status === 'completed')}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </main>
+      <Footer onShowPrivacy={() => setPrivacyOpen(true)} />
+
+      <SettingsDialog
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        themePreference={preference}
+        onThemeChange={setPreference}
+      >
+        <ProcessingSettings
+          device={settings.device}
+          capabilities={capabilities}
+          onDeviceChange={(next) => updateSettings({ device: next })}
+        />
+        <ModelManager
+          capabilities={capabilities}
+          devicePreference={settings.device}
+          busyModelId={
+            engine.status === 'loading' || engine.status === 'warming-up' ? engine.modelId : null
+          }
+          locked={busy}
+          onDownload={loadModel}
+          refreshKey={engine.status}
+        />
+        <HistorySettings
+          persistHistory={settings.persistHistory}
+          rememberFileAccess={settings.rememberFileAccess}
+          persistenceError={persistenceError}
+          onChange={updateSettings}
+          openHere={new Set(items.map((item) => item.id))}
+          refreshKey={`${settingsOpen}:${items.map((item) => item.job.status).join()}`}
+          onOpen={async (record) => {
+            // A job open in another tab stays there: two tabs writing it would corrupt it.
+            if (!(await claimJob(record.id))) {
+              announce('This transcription is open in another tab.', 'assertive');
+              return;
+            }
+            const segments = await persistence.segments(record.id);
+            const edits = await persistence.edits(record.id);
+            restoreItems([recordToItem(record, segments, false, edits)]);
+            selectItem(record.id);
+            setSettingsOpen(false);
+          }}
+        />
+      </SettingsDialog>
+      <ConfirmDialog confirmation={confirmation} onClose={() => setConfirmation(null)} />
+      <Dialog
+        open={privacyOpen}
+        onClose={() => setPrivacyOpen(false)}
+        title="How Transcriber handles your files"
+      >
+        <PrivacyDetails />
+      </Dialog>
+      <Announcer />
+    </>
+  );
+}
