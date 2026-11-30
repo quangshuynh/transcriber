@@ -18,4 +18,9 @@ export default defineConfig({
   worker: {
     format: 'es',
   },
+  optimizeDeps: {
+    // Both are only imported by the workers, so the dev server would otherwise discover them
+    // on first use and force a full page reload, losing the files in the queue.
+    include: ['mediabunny', '@huggingface/transformers'],
+  },
 });
