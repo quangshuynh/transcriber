@@ -541,9 +541,21 @@
     background-color var(--duration-fast) ease;
 }
 
+/* The whole zone opens the file picker. */
+.dropzone:not([data-disabled]) {
+  cursor: pointer;
+}
+
+/* A file is being dragged somewhere over the page: the zone shows where to drop it. */
 .dropzone[data-dragging] {
   border-color: var(--color-accent);
+}
+
+/* Over the zone itself: dropping now adds the files. */
+.dropzone[data-over] {
+  border-style: solid;
   background: var(--color-accent-soft);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
 }
 
 .dropzone[data-compact] {
