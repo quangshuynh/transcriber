@@ -10,6 +10,7 @@ export type InferenceErrorKind =
   | 'storage-quota'
   | 'worker-crashed'
   | 'malformed-result'
+  | 'unsupported-language'
   | 'unknown';
 
 export interface ClassifiedError {
@@ -56,6 +57,15 @@ export function classifyInferenceError(error: unknown, onGpu = false): Classifie
         'The graphics device stopped responding (for example after a driver reset or when the GPU was needed elsewhere).',
       tryCpu: true,
       retryable: true,
+    };
+  }
+  if (code === 'unsupported-language') {
+    return {
+      kind: 'unsupported-language',
+      message:
+        error instanceof Error ? error.message : 'This model cannot transcribe that language.',
+      tryCpu: false,
+      retryable: false,
     };
   }
   if (code === 'malformed-result') {
@@ -134,10 +144,12 @@ export function classifyInferenceError(error: unknown, onGpu = false): Classifie
       retryable: false,
     };
   }
+  // Errors that do not point at the GPU are retried on the same device: moving to the CPU is
+  // permanent for the session and would not fix them.
   return {
     kind: 'unknown',
     message: error instanceof Error && error.message ? error.message : 'Something went wrong.',
-    tryCpu: onGpu,
+    tryCpu: false,
     retryable: true,
   };
 }

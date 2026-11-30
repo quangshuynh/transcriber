@@ -64,6 +64,13 @@ export class EngineManager {
   private readonly onState: (state: EngineState) => void;
   private state: EngineState = INITIAL_ENGINE_STATE;
   private loaded: { modelId: ModelId; device: InferenceDevice } | null = null;
+  /** Settles when the model's current request has finished, successfully or not. */
+  private inFlight: Promise<void> = Promise.resolve();
+
+  /** Device the loaded model runs on (it can change when the GPU fails mid-job). */
+  get device(): InferenceDevice | null {
+    return this.loaded?.device ?? null;
+  }
   private gpuLost = false;
   private unsubscribeGpu: (() => void) | null = null;
   private loading: Promise<InferenceDevice> | null = null;
@@ -111,31 +118,43 @@ export class EngineManager {
     caps: Capabilities,
     hooks: { signal?: AbortSignal; onPartial?: (text: string) => void } = {},
   ): Promise<EngineWindowResult> {
-    const loaded = this.loaded;
-    if (!loaded) throw new Error('No model is loaded.');
-    // The buffer is transferred to the worker; keep a copy in case the window must be retried.
-    const backup = pcm.slice();
+    // Requests to the model never overlap: a window that was just cancelled may still be
+    // finishing in the worker. The slot is taken before waiting, so calls queue in order.
+    const previous = this.inFlight;
+    let finished: () => void = () => undefined;
+    this.inFlight = new Promise<void>((resolve) => {
+      finished = resolve;
+    });
     try {
-      return await this.client.transcribe(pcm, options, hooks);
-    } catch (error) {
-      const onGpu = loaded.device === 'webgpu';
-      const classified = classifyInferenceError(error, onGpu);
-      if (classified.kind === 'cancelled' || hooks.signal?.aborted) throw error;
-      if (onGpu && (classified.tryCpu || this.gpuLost)) {
-        this.gpuLost = true;
-        await this.load(
-          loaded.modelId,
-          'wasm',
-          caps,
-          `${classified.message} Continuing on the CPU.`,
-        );
-        return this.client.transcribe(backup, options, hooks);
+      await previous;
+      const loaded = this.loaded;
+      if (!loaded) throw new Error('No model is loaded.');
+      // The worker receives a transferred copy, so the caller's samples stay intact for retries.
+      const send = () => this.client.transcribe(pcm.slice(), options, hooks);
+      try {
+        return await send();
+      } catch (error) {
+        const onGpu = loaded.device === 'webgpu';
+        const classified = classifyInferenceError(error, onGpu);
+        if (classified.kind === 'cancelled' || hooks.signal?.aborted) throw error;
+        if (onGpu && (classified.tryCpu || this.gpuLost)) {
+          this.gpuLost = true;
+          await this.load(
+            loaded.modelId,
+            'wasm',
+            caps,
+            `${classified.message} Continuing on the CPU.`,
+          );
+          return await send();
+        }
+        if (classified.kind === 'worker-crashed') {
+          await this.load(loaded.modelId, loaded.device, caps, null);
+          return await send();
+        }
+        throw error;
       }
-      if (classified.kind === 'worker-crashed') {
-        await this.load(loaded.modelId, loaded.device, caps, null);
-        return this.client.transcribe(backup, options, hooks);
-      }
-      throw error;
+    } finally {
+      finished();
     }
   }
 

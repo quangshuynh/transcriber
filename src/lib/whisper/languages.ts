@@ -114,6 +114,11 @@ export function isWhisperLanguage(code: unknown): code is string {
   return typeof code === 'string' && Object.hasOwn(WHISPER_LANGUAGES, code);
 }
 
+/** Cantonese has its own language token only in the large-v3 models. */
+export function modelSupportsLanguage(modelId: string, code: string): boolean {
+  return code !== 'yue' || modelId === 'large-v3-turbo';
+}
+
 /** Languages sorted by English name, for pickers. */
 export function sortedLanguages(): { code: string; name: string }[] {
   return Object.entries(WHISPER_LANGUAGES)

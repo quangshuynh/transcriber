@@ -149,6 +149,86 @@ describe('EngineManager', () => {
     expect(fake.clients).toHaveLength(1);
   });
 
+  it('keeps the samples it was given when the worker takes its buffer', async () => {
+    const received: Float32Array[] = [];
+    const fake = fakeFactory();
+    const manager = new EngineManager(() => {
+      const client = fake.create();
+      return {
+        ...client,
+        get isTerminated() {
+          return client.isTerminated;
+        },
+        // Like postMessage with a transfer list: the sent buffer is detached here.
+        transcribe: async (pcm, options, hooks) => {
+          const moved = structuredClone(pcm, { transfer: [pcm.buffer as ArrayBuffer] });
+          received.push(moved);
+          return client.transcribe(moved, options, hooks);
+        },
+      };
+    }, vi.fn());
+    await manager.ensure('tiny', 'wasm', GPU_CAPS);
+    const pcm = new Float32Array(16000).fill(0.5);
+    await manager.transcribe(pcm, WINDOW_OPTIONS, GPU_CAPS);
+    expect(pcm.length).toBe(16000);
+    expect(pcm[100]).toBe(0.5);
+    expect(received[0]?.length).toBe(16000);
+  });
+
+  it('never sends a window while the previous one is still running', async () => {
+    let release: () => void = () => undefined;
+    let running = 0;
+    let overlapped = false;
+    const fake = fakeFactory();
+    let calls = 0;
+    const manager = new EngineManager(() => {
+      const client = fake.create();
+      return {
+        ...client,
+        get isTerminated() {
+          return client.isTerminated;
+        },
+        transcribe: async (pcm, options, hooks) => {
+          running += 1;
+          if (running > 1) overlapped = true;
+          calls += 1;
+          try {
+            if (calls === 1) {
+              // A cancelled window that takes a moment to stop in the worker.
+              await new Promise<void>((resolve) => (release = resolve));
+              throw Object.assign(new Error('stopped'), {
+                name: 'CancelledError',
+                code: 'cancelled',
+              });
+            }
+            return await client.transcribe(pcm, options, hooks);
+          } finally {
+            running -= 1;
+          }
+        },
+      };
+    }, vi.fn());
+    await manager.ensure('tiny', 'wasm', GPU_CAPS);
+    const first = manager.transcribe(new Float32Array(16000), WINDOW_OPTIONS, GPU_CAPS);
+    const second = manager.transcribe(new Float32Array(16000), WINDOW_OPTIONS, GPU_CAPS);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await expect(first).rejects.toThrow('stopped');
+    await expect(second).resolves.toBe(RESULT);
+    expect(overlapped).toBe(false);
+  });
+
+  it('keeps using the GPU after an error that is not a GPU fault', async () => {
+    const fake = fakeFactory({ failTranscribeWith: new Error('Unexpected token in the output') });
+    const manager = new EngineManager(fake.create, vi.fn());
+    await manager.ensure('tiny', 'auto', GPU_CAPS);
+    await expect(
+      manager.transcribe(new Float32Array(16000), WINDOW_OPTIONS, GPU_CAPS),
+    ).rejects.toThrow('Unexpected token');
+    expect(manager.current.device).toBe('webgpu');
+    expect(await manager.ensure('tiny', 'auto', GPU_CAPS)).toBe('webgpu');
+  });
+
   it('skips prompt encoding for empty prompts', async () => {
     const fake = fakeFactory();
     const manager = new EngineManager(fake.create, vi.fn());

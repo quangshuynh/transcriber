@@ -3,7 +3,7 @@ import { formatBytes } from '../lib/format/bytes';
 import type { Capabilities } from '../lib/gpu/capabilities';
 import { recommendModel, resolveDevice } from '../lib/models/recommend';
 import { MODEL_PRESETS, getPreset, type ModelId } from '../lib/models/registry';
-import { sortedLanguages } from '../lib/whisper/languages';
+import { modelSupportsLanguage, sortedLanguages } from '../lib/whisper/languages';
 import { modelDownloadSize } from '../services/engine';
 import type { Settings } from '../state/settings';
 import type { ModelCacheStatus } from '../lib/models/cache';
@@ -111,6 +111,12 @@ export function TranscriptionOptions({
               </option>
             ))}
           </select>
+          {!modelSupportsLanguage(modelId, settings.language) ? (
+            <p className="field-hint" role="status">
+              Only Whisper Large v3 Turbo has Cantonese. With this model the language is detected
+              automatically.
+            </p>
+          ) : null}
         </div>
 
         <div className="options__field">

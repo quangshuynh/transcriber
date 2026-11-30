@@ -153,4 +153,25 @@ describe('classifyInferenceError', () => {
       tryCpu: false,
     });
   });
+
+  it('does not move to the CPU for errors that are not GPU faults', () => {
+    // Switching to the CPU lasts for the whole session, so only GPU faults may cause it.
+    expect(classifyInferenceError(new Error('Unexpected token'), true)).toMatchObject({
+      kind: 'unknown',
+      tryCpu: false,
+      retryable: true,
+    });
+  });
+
+  it('treats an unsupported language as a setting to change, not something to retry', () => {
+    const error = Object.assign(new Error('This model cannot transcribe Cantonese.'), {
+      code: 'unsupported-language',
+    });
+    expect(classifyInferenceError(error, true)).toMatchObject({
+      kind: 'unsupported-language',
+      tryCpu: false,
+      retryable: false,
+      message: 'This model cannot transcribe Cantonese.',
+    });
+  });
 });

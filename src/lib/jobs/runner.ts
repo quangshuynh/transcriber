@@ -44,6 +44,7 @@ export interface WindowOptions {
   isLast: boolean;
 }
 
+/** Transcribes one window. Implementations must not detach or modify `pcm`. */
 export interface EngineLike {
   transcribe(
     pcm: Float32Array,
@@ -390,8 +391,7 @@ export class WindowRunner {
         : (this.config.language ?? this.language);
       try {
         return await this.engine.transcribe(
-          // The engine transfers the buffer to its worker; keep the original for retries.
-          attempt < maxAttempts ? pcm.slice() : pcm,
+          pcm,
           {
             language,
             task: this.config.task,

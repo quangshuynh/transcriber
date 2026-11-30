@@ -12,7 +12,7 @@ import {
 } from '@huggingface/transformers';
 import type { DtypeConfig } from '../lib/models/registry';
 import { CancelledError } from '../lib/workers/protocol';
-import { languageForWordSplitting } from '../lib/whisper/languages';
+import { languageForWordSplitting, languageName } from '../lib/whisper/languages';
 import {
   compressionRatio,
   findTrailingRepetition,
@@ -432,7 +432,12 @@ export class WhisperEngine {
       this.throwIfInterrupted();
     }
     if (!(language in this.ids.languages)) {
-      throw new Error(`This model cannot transcribe language "${language}".`);
+      throw Object.assign(
+        new Error(
+          `This model cannot transcribe ${languageName(language)}. Choose another model or language.`,
+        ),
+        { code: 'unsupported-language' },
+      );
     }
 
     const temperatures = options.temperatures?.length ? options.temperatures : DEFAULT_TEMPERATURES;
