@@ -214,6 +214,7 @@ export class TranscriptionController {
 
     this.transitionRun(itemId, token, 'prepare', {
       modelId,
+      task: settings.task,
       error: null,
       note: null,
       startedAt: item.job.startedAt ?? Date.now(),

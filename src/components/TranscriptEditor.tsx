@@ -1,13 +1,4 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronUp, Redo2, RotateCcw, Search, Undo2 } from 'lucide-react';
 import {
@@ -33,8 +24,6 @@ import type { QueueItem } from '../state/types';
 
 interface TranscriptEditorProps {
   item: QueueItem;
-  /** Extra controls (export) rendered in the toolbar. */
-  toolbarEnd?: ReactNode;
 }
 
 const SAVE_DELAY_MS = 600;
@@ -44,7 +33,7 @@ const SAVE_DELAY_MS = 600;
  * viewport are rendered, so recordings with thousands of segments stay responsive. Edits are
  * stored per segment id, so new segments arriving during transcription never overwrite them.
  */
-export function TranscriptEditor({ item, toolbarEnd }: TranscriptEditorProps) {
+export function TranscriptEditor({ item }: TranscriptEditorProps) {
   const job = item.job;
   const segments = job.segments;
   const edits = job.edits;
@@ -370,7 +359,6 @@ export function TranscriptEditor({ item, toolbarEnd }: TranscriptEditorProps) {
             {counts.words.toLocaleString()} words, {counts.characters.toLocaleString()} characters
             {editedCount > 0 ? `, ${editedCount} edited` : ''}
           </span>
-          {toolbarEnd}
         </div>
       </div>
 

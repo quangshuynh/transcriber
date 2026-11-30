@@ -52,6 +52,31 @@ describe('settings persistence', () => {
     expect(migrated.initialPrompt).toHaveLength(1000);
   });
 
+  it('validates export preferences', () => {
+    expect(
+      migrateSettings({
+        version: 1,
+        settings: {
+          exportFormat: 'srt',
+          markdownPreset: 'minimal',
+          timestampInterval: 60,
+          exportMetadata: false,
+        },
+      }),
+    ).toMatchObject({
+      exportFormat: 'srt',
+      markdownPreset: 'minimal',
+      timestampInterval: 60,
+      exportMetadata: false,
+    });
+    expect(
+      migrateSettings({
+        version: 1,
+        settings: { exportFormat: 'docx', markdownPreset: 'fancy', timestampInterval: 7 },
+      }),
+    ).toMatchObject({ exportFormat: 'md', markdownPreset: 'timestamped', timestampInterval: 15 });
+  });
+
   it('reads an unversioned object as the current shape', () => {
     expect(migrateSettings({ language: 'de', task: 'translate' })).toMatchObject({
       language: 'de',

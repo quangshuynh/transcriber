@@ -48,6 +48,8 @@ export interface JobState {
   language: string | null;
   contextTokens: number[];
   modelId: ModelId | null;
+  /** Transcribe in the spoken language, or translate to English. */
+  task: 'transcribe' | 'translate' | null;
   device: InferenceDevice | null;
   error: string | null;
   /** Shown while working, e.g. "Retrying 00:12:00–00:12:30". */
@@ -79,6 +81,7 @@ export function createJobState(totalSec: number | null = null): JobState {
     language: null,
     contextTokens: [],
     modelId: null,
+    task: null,
     device: null,
     error: null,
     note: null,

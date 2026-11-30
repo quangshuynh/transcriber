@@ -1,6 +1,13 @@
 import { isModelId, type ModelId } from '../lib/models/registry';
 import type { DevicePreference } from '../lib/models/recommend';
 import { isWhisperLanguage } from '../lib/whisper/languages';
+import type { ExportFormat } from '../lib/export';
+import type { MarkdownPreset } from '../lib/export/markdown';
+
+export const EXPORT_FORMATS: readonly ExportFormat[] = ['md', 'txt', 'srt', 'vtt', 'json'];
+export const MARKDOWN_PRESETS: readonly MarkdownPreset[] = ['clean', 'timestamped', 'minimal'];
+/** Seconds between timestamps in timestamped exports; 0 means every segment. */
+export const TIMESTAMP_INTERVALS: readonly number[] = [0, 15, 30, 60, 300];
 
 export const SETTINGS_STORAGE_KEY = 'transcriber.settings';
 export const SETTINGS_VERSION = 1;
@@ -23,6 +30,13 @@ export interface Settings {
   persistHistory: boolean;
   /** Ask to keep access to selected files so interrupted jobs can resume without reselecting. */
   rememberFileAccess: boolean;
+  exportFormat: ExportFormat;
+  markdownPreset: MarkdownPreset;
+  /** Title, source, duration, and language at the top of Markdown exports. */
+  exportMetadata: boolean;
+  timestampInterval: number;
+  /** [HH:MM:SS] markers in plain-text exports. */
+  textTimestamps: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -36,6 +50,11 @@ export const DEFAULT_SETTINGS: Settings = {
   detectLanguagePerWindow: false,
   persistHistory: true,
   rememberFileAccess: false,
+  exportFormat: 'md',
+  markdownPreset: 'timestamped',
+  exportMetadata: true,
+  timestampInterval: 15,
+  textTimestamps: false,
 };
 
 const MAX_PROMPT_LENGTH = 1000;
@@ -68,8 +87,19 @@ export function migrateSettings(raw: unknown): Settings {
     'detectLanguagePerWindow',
     'persistHistory',
     'rememberFileAccess',
+    'exportMetadata',
+    'textTimestamps',
   ] as const) {
     if (typeof source[key] === 'boolean') settings[key] = source[key] as boolean;
+  }
+  if (EXPORT_FORMATS.includes(source.exportFormat as ExportFormat)) {
+    settings.exportFormat = source.exportFormat as ExportFormat;
+  }
+  if (MARKDOWN_PRESETS.includes(source.markdownPreset as MarkdownPreset)) {
+    settings.markdownPreset = source.markdownPreset as MarkdownPreset;
+  }
+  if (TIMESTAMP_INTERVALS.includes(source.timestampInterval as number)) {
+    settings.timestampInterval = source.timestampInterval as number;
   }
   if (typeof source.initialPrompt === 'string') {
     settings.initialPrompt = source.initialPrompt.slice(0, MAX_PROMPT_LENGTH);

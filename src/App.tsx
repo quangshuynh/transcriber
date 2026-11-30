@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Announcer } from './components/Announcer';
 import { Dialog } from './components/Dialog';
+import { ExportPanel } from './components/ExportPanel';
 import { DropZone } from './components/DropZone';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
@@ -280,6 +281,13 @@ export function App() {
               </div>
               <TranscriptEditor key={shownItem.id} item={shownItem} />
             </section>
+            {shownItem.job.status !== 'idle' ? (
+              <ExportPanel
+                key={`export-${shownItem.id}`}
+                item={shownItem}
+                completedItems={items.filter((item) => item.job.status === 'completed')}
+              />
+            ) : null}
           </>
         ) : null}
       </main>

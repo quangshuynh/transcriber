@@ -28,6 +28,7 @@ body {
 h1,
 h2,
 h3,
+h4,
 p,
 ul,
 ol,
@@ -39,7 +40,8 @@ figure {
 
 h1,
 h2,
-h3 {
+h3,
+h4 {
   font-weight: var(--weight-medium);
 }
 

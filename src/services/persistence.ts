@@ -247,6 +247,7 @@ export function recordToItem(
       language: record.detectedLanguage,
       contextTokens: record.contextTokens,
       modelId: record.settings.modelId,
+      task: record.settings.task,
       note: interrupted
         ? 'This transcription was interrupted when the page closed. Its progress was saved.'
         : null,
