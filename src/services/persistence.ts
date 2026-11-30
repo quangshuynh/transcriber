@@ -85,6 +85,7 @@ async function guarded(action: (db: Db) => Promise<void>): Promise<void> {
 function checkpointOf(job: JobState) {
   return {
     status: storedStatus(job.status),
+    device: job.device,
     processedSec: job.progress.processedSec,
     contextTokens: job.contextTokens,
     detectedLanguage: job.language,
@@ -250,6 +251,7 @@ export function recordToItem(
       contextTokens: record.contextTokens,
       modelId: record.settings.modelId,
       task: record.settings.task,
+      device: record.device ?? null,
       note: interrupted
         ? 'This transcription was interrupted when the page closed. Its progress was saved.'
         : null,

@@ -1,7 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { TranscriptGap, TranscriptSegment } from '../transcript/types';
 import type { MediaInfo } from '../media/types';
-import type { ModelId } from '../models/registry';
+import type { InferenceDevice, ModelId } from '../models/registry';
 
 export const DB_NAME = 'transcriber';
 export const DB_VERSION = 2;
@@ -41,6 +41,8 @@ export interface JobRecord {
     wordTimestamps: boolean;
   };
   status: StoredJobStatus;
+  /** Device the model last ran on (absent in records saved by older versions). */
+  device?: InferenceDevice | null;
   /** Everything before this media time is transcribed and stored. */
   processedSec: number;
   totalSec: number | null;

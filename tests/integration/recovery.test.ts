@@ -128,4 +128,12 @@ describe('crash recovery', () => {
     ]);
     expect(recovered).toEqual(expected);
   });
+
+  it('remembers which device a saved job ran on', async () => {
+    const db = await freshDb('device');
+    const record = await loadJob(db, 'job');
+    // Records saved by earlier versions have no device.
+    expect(recordToItem(record!, [], false).job.device).toBeNull();
+    expect(recordToItem({ ...record!, device: 'webgpu' }, [], false).job.device).toBe('webgpu');
+  });
 });
