@@ -43,7 +43,19 @@ export interface FakeCall {
  */
 export function fakeEngine(
   windowStart: () => number,
-  options: { failAtSec?: Set<number>; cutAtSec?: number } = {},
+  options: {
+    failAtSec?: Set<number>;
+    cutAtSec?: number;
+    /**
+     * Report only the first stretch of sound and claim the whole window, like Whisper when it
+     * ends its output early ("<|0.00|> text <|6.00|><|endoftext|>").
+     */
+    stopAfterFirst?: boolean;
+    /** Use this text for every segment instead of describing the sound. */
+    text?: string;
+    /** Extend each end time into the following pause, as Whisper often does. */
+    stretchEndSec?: number;
+  } = {},
 ): EngineLike & { calls: FakeCall[] } {
   const calls: FakeCall[] = [];
   return {
@@ -75,7 +87,7 @@ export function fakeEngine(
       // Like Whisper, close segments every few seconds; a segment still open at the window
       // edge is left unfinished so the next window starts at its beginning.
       const pieces: [number, number][] = [];
-      for (const [start, end] of runs) {
+      for (const [start, end] of options.stopAfterFirst ? runs.slice(0, 1) : runs) {
         for (let from = start; from < end - 1e-6; from += 10)
           pieces.push([from, Math.min(end, from + 10)]);
       }
@@ -92,8 +104,8 @@ export function fakeEngine(
         }
         segments.push({
           start,
-          end,
-          text: ` sound at ${(startSec + start).toFixed(1)}`,
+          end: Math.min(windowSec, end + (options.stretchEndSec ?? 0)),
+          text: options.text ? ` ${options.text}` : ` sound at ${(startSec + start).toFixed(1)}`,
         });
       }
       return {

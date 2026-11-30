@@ -45,6 +45,72 @@ async function runAll(config: Partial<RunnerConfig> = {}, engineOptions = {}) {
 }
 
 describe('WindowRunner with real audio extraction', () => {
+  it('does not skip speech the model leaves out at the end of a window', async () => {
+    // Sound at 2-8 s and 15-21 s share the first window; the model only reports the first.
+    const mono = toneSchedule(
+      [
+        [2, false],
+        [6, true],
+        [7, false],
+        [6, true],
+        [9, false],
+      ],
+      16000,
+    );
+    const extraction = await openRealExtraction(makeWavBlob([mono], 16000));
+    const engine = fakeEngine(extraction.lastStart, { stopAfterFirst: true });
+    const reports: WindowReport[] = [];
+    const runner = new WindowRunner(
+      extraction,
+      engine,
+      { ...BASE_CONFIG, durationSec: 30 },
+      { onWindow: (report) => void reports.push(report) },
+    );
+    const outcome = await runner.run();
+    extraction.close();
+    const segments = reports.flatMap((report) => report.segments);
+    expect(outcome.status).toBe('completed');
+    expect(segments.map((segment) => segment.text)).toEqual(['sound at 2.0', 'sound at 15.0']);
+    // The second window starts just before the skipped sound, after the first segment.
+    expect(engine.calls[1]?.windowStartSec).toBeCloseTo(14.6, 1);
+  });
+
+  it('keeps every repetition of an identical sentence', async () => {
+    // The same words three times (6 s each, 4 s apart). The model stretches end times into the
+    // pauses and stops after the first sentence of each window.
+    const mono = toneSchedule(
+      [
+        [6, true],
+        [4, false],
+        [6, true],
+        [4, false],
+        [6, true],
+        [4, false],
+      ],
+      16000,
+    );
+    const extraction = await openRealExtraction(makeWavBlob([mono], 16000));
+    const engine = fakeEngine(extraction.lastStart, {
+      stopAfterFirst: true,
+      text: 'the same words every time',
+      stretchEndSec: 3,
+    });
+    const reports: WindowReport[] = [];
+    const runner = new WindowRunner(
+      extraction,
+      engine,
+      { ...BASE_CONFIG, durationSec: 30 },
+      { onWindow: (report) => void reports.push(report) },
+    );
+    await runner.run();
+    extraction.close();
+    const segments = reports.flatMap((report) => report.segments);
+    expect(segments.map((segment) => Math.round(segment.start))).toEqual([0, 10, 20]);
+    expect(new Set(segments.map((segment) => segment.text))).toEqual(
+      new Set(['the same words every time']),
+    );
+  });
+
   it('transcribes sound at its true media time and skips silence without inference', async () => {
     const { outcome, segments, engine, reports } = await runAll();
     expect(outcome.status).toBe('completed');

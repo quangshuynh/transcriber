@@ -112,6 +112,15 @@ describe('boundary de-duplication', () => {
     expect(later[0]?.text).toBe('thank you very much');
   });
 
+  it('keeps a repeated sentence when the new window starts in silence', () => {
+    // Whisper stretched the first end time into the pause, so the repeat looks close in time.
+    const previous = [seg(0, 14, 'ask not what your country can do for you')];
+    const repeat = [seg(15, 26, 'ask not what your country can do for you')];
+    expect(reconcileBoundary(previous, repeat, false)).toEqual(repeat);
+    // Starting mid-sound, the same words would be the previous window heard again.
+    expect(reconcileBoundary(previous, [seg(14, 16, 'can do for you')], true)).toEqual([]);
+  });
+
   it('drops a segment that is entirely a repeat', () => {
     const previous = [seg(0, 5, 'the quick brown fox')];
     expect(reconcileBoundary(previous, [seg(4.5, 5, 'quick brown fox')])).toEqual([]);

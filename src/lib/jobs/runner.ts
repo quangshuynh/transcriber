@@ -1,6 +1,12 @@
 import type { EngineWindowResult } from '../../engine/whisper-engine';
 import type { DamagedRange, ReadResult } from '../audio/extraction';
-import { activityProfile, isSilentSegment, leadingFragment } from '../audio/silence';
+import {
+  activityProfile,
+  audibleSeconds,
+  isSilentSegment,
+  leadingFragment,
+  nextSoundAfter,
+} from '../audio/silence';
 import { classifyInferenceError } from '../gpu/errors';
 import { formatTimestamp } from '../format/time';
 import { reconcileBoundary, roundTime, toAbsoluteSegments } from '../transcript/assemble';
@@ -17,6 +23,8 @@ const SILENCE_MARGIN_SEC = 0.4;
 /** A sound this short at a window start, followed by silence, is the tail of earlier speech. */
 const TAIL_FRAGMENT_SEC = 0.8;
 const TAIL_SILENCE_SEC = 1;
+/** Pause after the last transcribed segment before sound counts as speech the model skipped. */
+const UNHEARD_GAP_SEC = 0.8;
 const MAX_CONTEXT_TOKENS = 223;
 
 export interface ExtractionLike {
@@ -296,7 +304,9 @@ export class WindowRunner {
           () => createId('seg'),
           result.language,
         );
-        const segments = reconcileBoundary(this.recent, absolute);
+        // Words can only be heard twice when this window begins in the middle of sound.
+        const startsInSound = audibleSeconds(activity, 0, 0.3) >= 0.1;
+        const segments = reconcileBoundary(this.recent, absolute, startsInSound);
         if (segments.length > 0) this.recent = [...this.recent, ...segments].slice(-3);
 
         if (this.config.conditionOnPreviousText && result.temperature <= 0.5) {
@@ -308,7 +318,19 @@ export class WindowRunner {
         }
 
         this.previousComplete = result.complete || result.noSpeech;
-        const advance = Math.max(1, Math.round(result.advanceSec * SAMPLE_RATE));
+        let advanceSec = result.advanceSec;
+        // Whisper sometimes ends its output after the first stretch of speech and treats the rest
+        // of the window as silence, which would skip later speech without a trace. When clear
+        // sound follows the last transcribed segment, the next window starts at that sound.
+        const lastEnd = audible[audible.length - 1]?.end;
+        if (lastEnd !== undefined && advanceSec > lastEnd + UNHEARD_GAP_SEC) {
+          const next = nextSoundAfter(activity, lastEnd + UNHEARD_GAP_SEC);
+          if (next !== null && next < advanceSec - SILENCE_MARGIN_SEC) {
+            advanceSec = Math.max(lastEnd, next - SILENCE_MARGIN_SEC);
+            this.previousComplete = true;
+          }
+        }
+        const advance = Math.max(1, Math.round(advanceSec * SAMPLE_RATE));
         seek += Math.min(advance, read.pcm.length);
         await this.callbacks.onWindow({
           segments,

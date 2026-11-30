@@ -82,6 +82,27 @@ export function leadingFragment(
 }
 
 /**
+ * Where the first real sound after `fromSec` begins: a run of audible frames followed by at least
+ * `minAudibleSec` of sound within the next three seconds, so clicks and breaths are ignored.
+ * Returns null when there is none.
+ */
+export function nextSoundAfter(
+  profile: Uint8Array,
+  fromSec: number,
+  minAudibleSec = 1,
+): number | null {
+  let f = Math.max(0, Math.ceil(fromSec / FRAME_SEC));
+  while (f < profile.length) {
+    while (f < profile.length && profile[f] === 0) f++;
+    if (f >= profile.length) return null;
+    const startSec = f * FRAME_SEC;
+    if (audibleSeconds(profile, startSec, startSec + 3) >= minAudibleSec) return startSec;
+    while (f < profile.length && profile[f] === 1) f++;
+  }
+  return null;
+}
+
+/**
  * True when text attributed to [startSec, endSec] cannot be speech because the audio there is
  * silent: Whisper's best-known hallucination. Deliberately conservative: a segment is only
  * rejected when its first two seconds are silent *and* it contains almost no sound at all, so

@@ -113,14 +113,19 @@ export function dropLeadingWords(
  * Guards window boundaries against duplicated speech. Windows start where the previous one's
  * last complete segment ended, but timestamps are approximate, so the first words of a new
  * window can repeat the end of the previous one. Those repeated words are removed.
+ *
+ * This can only happen when the window starts in the middle of sound (`startsInSound`). A window
+ * that starts in silence holds new speech, even if it repeats the previous words exactly, as
+ * when a speaker repeats a sentence.
  */
 export function reconcileBoundary(
   previous: readonly TranscriptSegment[],
   next: readonly TranscriptSegment[],
+  startsInSound = true,
 ): TranscriptSegment[] {
   const last = previous[previous.length - 1];
   const [first, ...rest] = next;
-  if (!last || !first) return [...next];
+  if (!last || !first || !startsInSound) return [...next];
   const recentText = previous
     .slice(-3)
     .map((segment) => segment.text)
