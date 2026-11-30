@@ -230,7 +230,7 @@ export function App() {
           onRemove={(id) => {
             const item = items.find((candidate) => candidate.id === id);
             const remove = () => {
-              removeItem(id);
+              transcriptionController.removeJob(id);
               announce('File removed from the queue.');
             };
             // Without saved history, removing a transcribed file loses its transcript.

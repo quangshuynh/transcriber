@@ -599,6 +599,130 @@ describe('pause and cancel', () => {
   });
 });
 
+// ---- Stopping, cancelling the queue, and removing files ----------------------------------------
+
+describe('stop, cancel all, and remove', () => {
+  /** Holds every window of file a until released; other files run normally. */
+  function holdFirstFile() {
+    const window = gate();
+    transcribeImpl = async (pcm, startSec) => {
+      if (extractions.at(-1)?.itemName === 'a.mp4') await window.opened;
+      return okEngine(pcm, startSec);
+    };
+    return window;
+  }
+
+  it('stops after the current file and leaves the rest waiting', async () => {
+    useAppStore.setState({ items: [item('a'), item('b'), item('c')] });
+    const instance = controller();
+    const window = holdFirstFile();
+    instance.startQueue();
+    await waitFor(() => engine.transcribe.mock.calls.length === 1);
+    instance.stopAfterCurrent();
+    expect(queueStatus()).toBe('stopping');
+    window.open();
+    await waitFor(() => queueStatus() === 'idle');
+    expect(job('a').status).toBe('completed');
+    expect(job('b').status).toBe('waiting');
+    expect(job('c').status).toBe('waiting');
+    expect(extractions.map((extraction) => extraction.itemName)).toEqual(['a.mp4']);
+
+    // Starting again picks up where the queue stopped.
+    instance.startQueue();
+    await waitFor(() => job('c').status === 'completed');
+    expect(job('b').status).toBe('completed');
+  });
+
+  it('keeps going when asked to continue before the current file ends', async () => {
+    const instance = controller();
+    const window = holdFirstFile();
+    instance.startQueue();
+    await waitFor(() => engine.transcribe.mock.calls.length === 1);
+    instance.stopAfterCurrent();
+    instance.resumeQueue();
+    window.open();
+    await waitFor(() => job('b').status === 'completed');
+    expect(queueStatus()).toBe('idle');
+  });
+
+  it('stops at once when no file is being transcribed', async () => {
+    const pending = { ...item('a'), probe: { status: 'pending' as const } };
+    useAppStore.setState({ items: [pending] });
+    const instance = controller();
+    instance.startQueue();
+    expect(queueStatus()).toBe('running');
+    instance.stopAfterCurrent();
+    expect(queueStatus()).toBe('idle');
+    useAppStore.getState().setProbeResult('a', { ok: true, info: info() });
+    await tick();
+    expect(job('a').status).toBe('waiting');
+  });
+
+  it('cancels the whole queue but keeps what is done', async () => {
+    useAppStore.setState({ items: [item('done'), item('a'), item('b')] });
+    const instance = controller();
+    const window = gate();
+    transcribeImpl = async (pcm, startSec) => {
+      if (extractions.at(-1)?.itemName === 'a.mp4' && startSec === 30) await window.opened;
+      return okEngine(pcm, startSec);
+    };
+    instance.startQueue();
+    await waitFor(() => texts('a').length === 1);
+    instance.cancelQueue();
+    expect(queueStatus()).toBe('idle');
+    expect(job('done').status).toBe('completed');
+    expect(job('a').status).toBe('cancelled');
+    expect(job('b').status).toBe('cancelled');
+    // The text of the file that was interrupted is kept.
+    expect(texts('a')).toEqual(['window at 0']);
+    window.open();
+    await tick();
+    expect(job('a').status).toBe('cancelled');
+    expect(texts('done')).toHaveLength(3);
+    expect(extractions.map((extraction) => extraction.itemName)).toEqual(['done.mp4', 'a.mp4']);
+  });
+
+  it('removes a waiting file so it is never transcribed', async () => {
+    useAppStore.setState({ items: [item('a'), item('b'), item('c')] });
+    const instance = controller();
+    const window = holdFirstFile();
+    instance.startQueue();
+    await waitFor(() => engine.transcribe.mock.calls.length === 1);
+    instance.removeJob('b');
+    window.open();
+    await waitFor(() => job('c').status === 'completed');
+    expect(useAppStore.getState().items.map((entry) => entry.id)).toEqual(['a', 'c']);
+    expect(extractions.map((extraction) => extraction.itemName)).toEqual(['a.mp4', 'c.mp4']);
+  });
+
+  it('does not remove the file that is being transcribed', async () => {
+    const instance = controller();
+    const window = holdFirstFile();
+    instance.startQueue();
+    await waitFor(() => engine.transcribe.mock.calls.length === 1);
+    instance.removeJob('a');
+    expect(job('a').status).toBe('transcribing');
+    window.open();
+    await waitFor(() => job('a').status === 'completed');
+  });
+
+  it('removes only completed files', async () => {
+    useAppStore.setState({ items: [item('a'), item('b'), item('c')] });
+    engine.ensure.mockImplementationOnce(async () => {
+      throw new Error('The model could not be loaded.');
+    });
+    const instance = controller();
+    instance.startQueue();
+    await waitFor(() => queueStatus() === 'idle');
+    useAppStore.setState((state) => ({ items: [...state.items, item('d')] }));
+    instance.removeCompleted();
+    expect(useAppStore.getState().items.map((entry) => `${entry.id}:${entry.job.status}`)).toEqual([
+      'a:failed',
+      'd:waiting',
+    ]);
+  });
+});
+
 // ---- Retrying ---------------------------------------------------------------------------------
 
 describe('retry', () => {

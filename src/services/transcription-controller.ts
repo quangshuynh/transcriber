@@ -187,6 +187,57 @@ export class TranscriptionController {
     this.pump();
   }
 
+  /** Lets the current file finish, then stops; the other files keep waiting. */
+  stopAfterCurrent(): void {
+    if (!this.queueEvent('stop-after-current')) return;
+    if (this.active) {
+      announce('The queue stops after the current file.');
+      return;
+    }
+    // Nothing is being transcribed, so there is nothing to wait for.
+    this.pump();
+  }
+
+  /**
+   * Cancels the file being transcribed and every file waiting for its turn. Finished files keep
+   * their transcripts, and the text of the interrupted file is kept too.
+   */
+  cancelQueue(): void {
+    // Idle first, so cancelling the current file does not start the next one.
+    this.queueEvent('cancel');
+    for (const item of useAppStore.getState().items) {
+      if (canTransition(item.job.status, 'cancel')) this.cancelJob(item.id);
+    }
+    // The summary counts the files cancelled just now.
+    const now = Date.now();
+    useAppStore.getState().updateQueue((queue) => ({
+      ...queue,
+      lastRun:
+        queue.runIds.length > 0 ? summarizeRun(queue, useAppStore.getState().items, now) : null,
+    }));
+    announce('Queue cancelled.');
+  }
+
+  /** Takes a file out of the queue. The file being transcribed has to be cancelled first. */
+  removeJob(itemId: string): void {
+    const item = findItem(itemId);
+    if (!item || isActive(item.job.status)) return;
+    useAppStore.getState().removeItem(itemId);
+    useAppStore.setState((state) => {
+      const { [itemId]: _removed, ...rest } = state.editHistory;
+      return { editHistory: rest };
+    });
+  }
+
+  /** Takes every completed file out of the queue; returns how many were removed. */
+  removeCompleted(): number {
+    const completed = useAppStore
+      .getState()
+      .items.filter((item) => item.job.status === 'completed');
+    for (const item of completed) this.removeJob(item.id);
+    return completed.length;
+  }
+
   /** Continues a paused or interrupted job (its file must be attached). */
   resumeJob(itemId: string): void {
     const job = findItem(itemId)?.job;
