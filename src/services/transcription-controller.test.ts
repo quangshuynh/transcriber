@@ -1,0 +1,296 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EngineWindowResult } from '../engine/whisper-engine';
+import type { ReadResult } from '../lib/audio/extraction';
+import type { Capabilities } from '../lib/gpu/capabilities';
+import type { MediaInfo } from '../lib/media/types';
+import { createJobState } from '../state/job';
+import { useAppStore } from '../state/store';
+import type { QueueItem } from '../state/types';
+
+// ---- Test doubles for the two workers ------------------------------------------------------
+
+interface FakeExtraction {
+  startSec: number;
+  endSec: number | undefined;
+  closed: boolean;
+}
+const extractions: FakeExtraction[] = [];
+const RECORDING_SEC = 90;
+
+vi.mock('./extraction-client', () => ({
+  ExtractionClient: {
+    open: vi.fn(
+      async (_file: File, _track: number, options: { startSec: number; endSec?: number }) => {
+        const record: FakeExtraction = {
+          startSec: options.startSec,
+          endSec: options.endSec,
+          closed: false,
+        };
+        extractions.push(record);
+        return {
+          close: () => {
+            record.closed = true;
+          },
+          read: async (start: number, length: number): Promise<ReadResult> => {
+            const end = Math.min((options.endSec ?? RECORDING_SEC) * 16000, start + length);
+            const pcm = new Float32Array(Math.max(0, end - start)).fill(0.1);
+            return {
+              start,
+              pcm,
+              eof: end >= (options.endSec ?? RECORDING_SEC) * 16000,
+              analysis: {
+                rmsDb: -20,
+                peakFrameDb: -20,
+                activeRatio: 1,
+                firstActiveSec: 0,
+                lastActiveSec: pcm.length / 16000,
+                silent: false,
+              },
+              decodedUntilSec: end / 16000,
+              bufferedSamples: pcm.length,
+              memoryBytes: 1000,
+              damagedRanges: [],
+              discontinuities: [],
+            };
+          },
+        };
+      },
+    ),
+  },
+}));
+
+type TranscribeImpl = (pcm: Float32Array, startSec: number) => Promise<EngineWindowResult>;
+let transcribeImpl: TranscribeImpl;
+let lastWindowStart = 0;
+const engine = {
+  ensure: vi.fn(async () => 'wasm' as const),
+  encodePrompt: vi.fn(async () => []),
+  transcribe: vi.fn(async (pcm: Float32Array) => transcribeImpl(pcm, lastWindowStart)),
+};
+
+vi.mock('./engine', () => ({
+  getEngineManager: () => engine,
+  effectiveModelId: () => 'tiny',
+}));
+
+// Track window start times by wrapping reads through the runner's extraction interface.
+const { ExtractionClient } = await import('./extraction-client');
+const originalOpen = vi.mocked(ExtractionClient.open).getMockImplementation()!;
+vi.mocked(ExtractionClient.open).mockImplementation(async (...args) => {
+  const client = await originalOpen(...args);
+  return {
+    ...client,
+    read: async (start: number, length: number) => {
+      lastWindowStart = start / 16000;
+      return client.read(start, length);
+    },
+  } as never;
+});
+
+const { TranscriptionController } = await import('./transcription-controller');
+
+// ---- Helpers ----------------------------------------------------------------------------------
+
+function result(windowSec: number, text: string): EngineWindowResult {
+  return {
+    language: 'en',
+    languageProbability: 0.9,
+    segments: [{ start: 0.5, end: windowSec - 0.5, text: ` ${text}` }],
+    advanceSec: windowSec,
+    complete: true,
+    noSpeech: false,
+    noSpeechProb: 0.01,
+    avgLogprob: -0.2,
+    compressionRatio: 1.2,
+    temperature: 0,
+    attempts: 1,
+    repetitionTrimmed: false,
+    textTokens: [1, 2, 3],
+    generatedTokens: 5,
+    decodeMs: 1,
+  };
+}
+
+const okEngine: TranscribeImpl = async (pcm, startSec) =>
+  result(pcm.length / 16000, `window at ${startSec}`);
+
+const CAPS = {
+  webgpu: { available: false, reason: 'none', shaderF16: false, isFallbackAdapter: false },
+  cpuThreads: 1,
+} as unknown as Capabilities;
+
+function info(): MediaInfo {
+  return {
+    container: 'mp4',
+    containerName: 'MP4',
+    mimeType: 'video/mp4',
+    durationSec: RECORDING_SEC,
+    hasVideo: true,
+    videoCodec: 'avc',
+    audioTracks: [
+      {
+        id: 1,
+        number: 1,
+        codec: 'aac',
+        internalCodec: 'mp4a',
+        channels: 2,
+        sampleRate: 48000,
+        language: null,
+        name: null,
+        isDefault: true,
+        decodable: true,
+        durationSec: RECORDING_SEC,
+      },
+    ],
+    defaultAudioTrackId: 1,
+    encrypted: false,
+    truncatedAtSec: null,
+  };
+}
+
+function item(id: string): QueueItem {
+  return {
+    id,
+    file: new File(['x'], `${id}.mp4`),
+    name: `${id}.mp4`,
+    size: 1,
+    lastModified: 1,
+    mimeType: 'video/mp4',
+    kind: 'video',
+    addedAt: 0,
+    probe: { status: 'ready', info: info() },
+    selectedTrackId: 1,
+    job: createJobState(),
+  };
+}
+
+function job(id: string) {
+  const found = useAppStore.getState().items.find((candidate) => candidate.id === id);
+  if (!found) throw new Error(`missing ${id}`);
+  return found.job;
+}
+
+async function waitFor(predicate: () => boolean, timeout = 2000): Promise<void> {
+  const started = Date.now();
+  while (!predicate()) {
+    if (Date.now() - started > timeout) throw new Error('Timed out waiting for condition');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+beforeEach(() => {
+  extractions.length = 0;
+  transcribeImpl = okEngine;
+  engine.transcribe.mockClear();
+  useAppStore.setState({ items: [item('a'), item('b')], capabilities: CAPS, selectedItemId: null });
+});
+
+describe('TranscriptionController', () => {
+  it('processes queued files one after another', async () => {
+    const controller = new TranscriptionController();
+    controller.start();
+    await waitFor(() => job('b').status === 'completed');
+    expect(job('a').status).toBe('completed');
+    expect(job('a').segments.map((segment) => segment.text)).toEqual([
+      'window at 0',
+      'window at 30',
+      'window at 60',
+    ]);
+    // File b only started after file a finished, and each run released its worker.
+    expect(extractions.map((extraction) => extraction.startSec)).toEqual([0, 0]);
+    expect(extractions.every((extraction) => extraction.closed)).toBe(true);
+  });
+
+  it('pauses at a window boundary and resumes without repeating work', async () => {
+    const controller = new TranscriptionController();
+    let windows = 0;
+    transcribeImpl = async (pcm, startSec) => {
+      windows += 1;
+      if (windows === 1) controller.pause('a');
+      return okEngine(pcm, startSec);
+    };
+    useAppStore.setState({ items: [item('a')] });
+    controller.start();
+    await waitFor(() => job('a').status === 'paused');
+    expect(job('a').progress.processedSec).toBe(30);
+    expect(job('a').segments).toHaveLength(1);
+
+    controller.resume('a');
+    await waitFor(() => job('a').status === 'completed');
+    expect(extractions.map((extraction) => extraction.startSec)).toEqual([0, 30]);
+    expect(job('a').segments.map((segment) => segment.text)).toEqual([
+      'window at 0',
+      'window at 30',
+      'window at 60',
+    ]);
+  });
+
+  it('cancels immediately, releases the worker, and ignores a late result', async () => {
+    const controller = new TranscriptionController();
+    let release: () => void = () => {};
+    transcribeImpl = (pcm, startSec) =>
+      new Promise((resolve) => {
+        release = () => resolve(result(pcm.length / 16000, `late ${startSec}`));
+      });
+    useAppStore.setState({ items: [item('a')] });
+    controller.start();
+    await waitFor(() => engine.transcribe.mock.calls.length === 1);
+    controller.cancel('a');
+    expect(job('a').status).toBe('cancelled');
+    expect(extractions[0]?.closed).toBe(true);
+    // The model answers after the cancellation: nothing may change.
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(job('a').status).toBe('cancelled');
+    expect(job('a').segments).toEqual([]);
+  });
+
+  it('retries only the failed part and places it in order', async () => {
+    const controller = new TranscriptionController();
+    transcribeImpl = async (pcm, startSec) => {
+      if (startSec === 30)
+        throw Object.assign(new Error('bad output'), { code: 'malformed-result' });
+      return okEngine(pcm, startSec);
+    };
+    useAppStore.setState({ items: [item('a')] });
+    controller.start();
+    await waitFor(() => job('a').status === 'incomplete');
+    expect(job('a').gaps).toMatchObject([{ kind: 'failed', start: 30, end: 60 }]);
+    expect(job('a').segments.map((segment) => segment.text)).toEqual([
+      'window at 0',
+      'window at 60',
+    ]);
+
+    transcribeImpl = okEngine;
+    controller.retryFailed('a');
+    await waitFor(() => job('a').status === 'completed');
+    expect(extractions.at(-1)).toMatchObject({ startSec: 30, endSec: 60 });
+    expect(job('a').gaps).toEqual([]);
+    expect(job('a').segments.map((segment) => segment.text)).toEqual([
+      'window at 0',
+      'window at 30',
+      'window at 60',
+    ]);
+  });
+
+  it('starts over from a clean state', async () => {
+    const controller = new TranscriptionController();
+    useAppStore.setState({ items: [item('a')] });
+    controller.start();
+    await waitFor(() => job('a').status === 'completed');
+    controller.reset('a');
+    expect(job('a').status).toBe('idle');
+    expect(job('a').segments).toEqual([]);
+    expect(job('a').progress.processedSec).toBe(0);
+  });
+
+  it('clears the queue after stopping running work', async () => {
+    const controller = new TranscriptionController();
+    transcribeImpl = () => new Promise(() => {});
+    controller.start();
+    await waitFor(() => engine.transcribe.mock.calls.length === 1);
+    controller.clearQueue();
+    expect(useAppStore.getState().items).toEqual([]);
+    expect(extractions[0]?.closed).toBe(true);
+  });
+});

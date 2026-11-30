@@ -1,15 +1,22 @@
 import { announce } from '../lib/announcer';
+import type { Capabilities } from '../lib/gpu/capabilities';
 import { classifyInferenceError } from '../lib/gpu/errors';
 import { WindowRunner, type RunOutcome, type WindowReport } from '../lib/jobs/runner';
+import { tryTransition, type JobEvent } from '../lib/jobs/state-machine';
 import { selectedTrack } from '../lib/media/validation';
 import { insertSegments } from '../lib/transcript/assemble';
+import type { TranscriptGap } from '../lib/transcript/types';
 import { sanitizeDisplayName } from '../lib/text/sanitize';
-import { addSilentRange, type JobState, type JobStatus } from '../state/job';
+import { addSilentRange, createJobState, type JobState } from '../state/job';
 import { isItemReady } from '../state/selectors';
+import type { Settings } from '../state/settings';
 import { useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
 import { effectiveModelId, getEngineManager } from './engine';
 import { ExtractionClient } from './extraction-client';
+
+/** What a queued job should do when it starts. */
+type RunMode = 'continue' | 'retry-gaps';
 
 interface ActiveRun {
   itemId: string;
@@ -20,12 +27,17 @@ interface ActiveRun {
   activeBeforeMs: number;
 }
 
-const STATUS_AFTER_RUN: Record<RunOutcome['status'], JobStatus> = {
-  completed: 'completed',
-  incomplete: 'incomplete',
-  cancelled: 'cancelled',
+const EVENT_FOR_OUTCOME: Record<RunOutcome['status'], JobEvent> = {
+  completed: 'complete',
+  incomplete: 'complete-with-gaps',
+  cancelled: 'cancel',
   paused: 'paused',
 };
+
+/** Gaps that can be transcribed again (truncated files cannot). */
+export function retryableGaps(gaps: readonly TranscriptGap[]): TranscriptGap[] {
+  return gaps.filter((gap) => gap.kind === 'failed' || gap.kind === 'damaged');
+}
 
 function trackDuration(item: QueueItem): number | null {
   if (item.probe.status !== 'ready') return null;
@@ -33,15 +45,21 @@ function trackDuration(item: QueueItem): number | null {
   return track?.durationSec ?? item.probe.info.durationSec;
 }
 
+function findItem(itemId: string): QueueItem | undefined {
+  return useAppStore.getState().items.find((candidate) => candidate.id === itemId);
+}
+
 /**
- * Processes queued files one at a time (sequentially by default, so the GPU and CPU are not
- * oversubscribed) and keeps the store up to date. Every update is tagged with a run token, so
- * late messages from a cancelled or replaced run are ignored.
+ * Processes queued files one at a time (sequentially, so the GPU and CPU are not
+ * oversubscribed) and keeps the store up to date. Every update is tagged with a run token, and
+ * every status change goes through the job state machine, so late messages from a cancelled or
+ * replaced run cannot change a job.
  */
 export class TranscriptionController {
   private active: ActiveRun | null = null;
   private looping = false;
   private nextToken = 1;
+  private readonly modes = new Map<string, RunMode>();
 
   get activeItemId(): string | null {
     return this.active?.itemId ?? null;
@@ -49,30 +67,50 @@ export class TranscriptionController {
 
   /** Queues every ready file that has not been transcribed yet and starts processing. */
   start(): void {
-    const store = useAppStore.getState();
-    for (const item of store.items) {
-      if (isItemReady(item) && (item.job.status === 'idle' || item.job.status === 'cancelled')) {
-        store.updateJob(item.id, (job) => ({ ...job, status: 'queued', error: null }));
-      }
+    for (const item of useAppStore.getState().items) {
+      if (isItemReady(item) && item.job.status === 'idle') this.dispatch(item.id, 'enqueue');
     }
-    void this.loop();
-  }
-
-  /** Puts one file back in the queue (used by resume and retry). */
-  enqueue(itemId: string): void {
-    useAppStore.getState().updateJob(itemId, (job) => ({ ...job, status: 'queued', error: null }));
     void this.loop();
   }
 
   pause(itemId: string): void {
     if (this.active?.itemId !== itemId || !this.active.runner) return;
     this.active.runner.pause();
-    this.update(itemId, this.active.token, (job) => ({ ...job, status: 'pausing' }));
+    this.dispatch(itemId, 'request-pause');
   }
 
-  /** Stops a file immediately: interrupts the model and terminates its extraction worker. */
+  /** Continues a paused job from its last processed window. */
+  resume(itemId: string): void {
+    const job = findItem(itemId)?.job;
+    // A job paused while retrying its failed parts goes back to retrying them.
+    const finished =
+      job !== undefined &&
+      job.progress.totalSec !== null &&
+      job.progress.processedSec >= job.progress.totalSec - 1;
+    this.modes.set(
+      itemId,
+      finished && job && retryableGaps(job.gaps).length > 0 ? 'retry-gaps' : 'continue',
+    );
+    this.dispatch(itemId, 'resume');
+    void this.loop();
+  }
+
+  /** Continues a cancelled or failed job from where it stopped. */
+  continueJob(itemId: string): void {
+    this.modes.set(itemId, 'continue');
+    this.dispatch(itemId, 'enqueue');
+    void this.loop();
+  }
+
+  /** Transcribes the parts of a finished job that failed or could not be decoded. */
+  retryFailed(itemId: string): void {
+    this.modes.set(itemId, 'retry-gaps');
+    this.dispatch(itemId, 'retry-failed');
+    void this.loop();
+  }
+
+  /** Stops a job immediately: interrupts the model and terminates its extraction worker. */
   cancel(itemId: string): void {
-    const store = useAppStore.getState();
     if (this.active?.itemId === itemId) {
       const active = this.active;
       active.runner?.cancel();
@@ -80,22 +118,58 @@ export class TranscriptionController {
       // Invalidate the run so anything still in flight cannot touch the job.
       this.active = { ...active, token: -1 };
     }
-    store.updateJob(itemId, (job) =>
-      job.status === 'completed' ? job : { ...job, status: 'cancelled', partial: null, note: null },
-    );
+    this.modes.delete(itemId);
+    useAppStore.getState().updateJob(itemId, (job) => {
+      const status = tryTransition(job.status, 'cancel');
+      return status === job.status ? job : { ...job, status, partial: null, note: null };
+    });
   }
 
   cancelAll(): void {
-    for (const item of useAppStore.getState().items) {
-      if (['queued', 'preparing', 'running', 'pausing', 'paused'].includes(item.job.status)) {
-        this.cancel(item.id);
-      }
-    }
+    for (const item of useAppStore.getState().items) this.cancel(item.id);
   }
 
-  private update(itemId: string, token: number, update: (job: JobState) => JobState): void {
-    if (this.active?.itemId !== itemId || this.active.token !== token) return;
+  /** Discards a job's transcript and progress so the file can be transcribed again. */
+  reset(itemId: string): void {
+    const item = findItem(itemId);
+    if (!item) return;
+    if (tryTransition(item.job.status, 'reset') === item.job.status) return;
+    this.modes.delete(itemId);
+    useAppStore.getState().updateJob(itemId, () => createJobState(trackDuration(item)));
+  }
+
+  /** Stops everything and empties the list. */
+  clearQueue(): void {
+    this.cancelAll();
+    useAppStore.getState().clearQueue();
+  }
+
+  private dispatch(itemId: string, event: JobEvent, extra?: Partial<JobState>): void {
+    useAppStore.getState().updateJob(itemId, (job) => {
+      const status = tryTransition(job.status, event);
+      if (status === job.status && !extra) return job;
+      return { ...job, ...extra, status };
+    });
+  }
+
+  /** Applies an update only if it comes from the current run of this job. */
+  private update(itemId: string, token: number, update: (job: JobState) => JobState): boolean {
+    if (this.active?.itemId !== itemId || this.active.token !== token) return false;
     useAppStore.getState().updateJob(itemId, update);
+    return true;
+  }
+
+  private transitionRun(
+    itemId: string,
+    token: number,
+    event: JobEvent,
+    extra: Partial<JobState> = {},
+  ) {
+    this.update(itemId, token, (job) => ({
+      ...job,
+      ...extra,
+      status: tryTransition(job.status, event),
+    }));
   }
 
   private async loop(): Promise<void> {
@@ -114,9 +188,11 @@ export class TranscriptionController {
 
   private async process(itemId: string): Promise<void> {
     const store = useAppStore.getState();
-    const item = store.items.find((candidate) => candidate.id === itemId);
+    const item = findItem(itemId);
     const caps = store.capabilities;
     if (!item || !caps) return;
+    const mode = this.modes.get(itemId) ?? 'continue';
+    this.modes.delete(itemId);
     const token = this.nextToken++;
     const active: ActiveRun = {
       itemId,
@@ -130,113 +206,216 @@ export class TranscriptionController {
     const settings = store.settings;
     const modelId = effectiveModelId(settings, caps);
     const totalSec = trackDuration(item);
-    const startSec = item.job.progress.processedSec;
     if (store.selectedItemId === null) store.selectItem(itemId);
 
-    this.update(itemId, token, (job) => ({
-      ...job,
-      status: 'preparing',
+    this.transitionRun(itemId, token, 'prepare', {
       modelId,
       error: null,
       note: null,
-      startedAt: job.startedAt ?? Date.now(),
+      startedAt: item.job.startedAt ?? Date.now(),
       finishedAt: null,
-      progress: { ...job.progress, totalSec, runStartSec: startSec },
-    }));
+      progress: {
+        ...item.job.progress,
+        totalSec,
+        runStartSec: item.job.progress.processedSec,
+      },
+    });
 
-    const engine = getEngineManager();
     try {
-      const device = await engine.ensure(modelId, settings.device, caps);
+      const device = await getEngineManager().ensure(modelId, settings.device, caps);
       if (this.active?.token !== token) return;
-      const promptTokens = await engine.encodePrompt(settings.initialPrompt);
-      const file = item.file;
-      const track =
-        item.probe.status === 'ready' ? selectedTrack(item.probe.info, item.selectedTrackId) : null;
-      if (!file || !track) throw new Error('Select the original file again to continue.');
-
-      const extraction = await ExtractionClient.open(file, track.id, { startSec });
-      if (this.active?.token !== token) {
-        extraction.close();
-        return;
+      const promptTokens = await getEngineManager().encodePrompt(settings.initialPrompt);
+      this.transitionRun(itemId, token, 'start', { device });
+      if (mode === 'retry-gaps') {
+        await this.retryGaps(itemId, token, settings, caps, promptTokens);
+      } else {
+        await this.continueRun(itemId, token, settings, caps, promptTokens, totalSec);
       }
-      active.extraction = extraction;
-      active.runStartedAt = performance.now();
-
-      const current = useAppStore.getState().items.find((candidate) => candidate.id === itemId);
-      const runner = new WindowRunner(
-        { read: (start, length, signal) => extraction.read(start, length, signal) },
-        {
-          transcribe: (pcm, options, hooks) => engine.transcribe(pcm, options, caps, hooks),
-        },
-        {
-          durationSec: totalSec,
-          startSec,
-          language: settings.language === 'auto' ? null : settings.language,
-          detectLanguagePerWindow: settings.language === 'auto' && settings.detectLanguagePerWindow,
-          task: settings.task,
-          promptTokens,
-          conditionOnPreviousText: settings.conditionOnPreviousText,
-          wordTimestamps: settings.wordTimestamps,
-          contextTokens: current?.job.contextTokens ?? [],
-          detectedLanguage: current?.job.language ?? null,
-          previousSegments: current?.job.segments.slice(-3) ?? [],
-        },
-        {
-          onWindow: (report) => this.applyWindow(itemId, token, report),
-          onPartial: (text, windowStartSec) =>
-            this.update(itemId, token, (job) => ({
-              ...job,
-              partial: { text, startSec: windowStartSec },
-            })),
-          onGap: (gap) => {
-            this.update(itemId, token, (job) => ({ ...job, gaps: [...job.gaps, gap] }));
-          },
-          onRetry: (attempt, message) =>
-            this.update(itemId, token, (job) => ({
-              ...job,
-              note: `Retrying a part of the recording (attempt ${attempt + 1}): ${message}`,
-            })),
-        },
-      );
-      active.runner = runner;
-      this.update(itemId, token, (job) => ({ ...job, status: 'running', device }));
-
-      const outcome = await runner.run();
-      const status = STATUS_AFTER_RUN[outcome.status];
-      this.update(itemId, token, (job) => ({
-        ...job,
-        status,
-        partial: null,
-        note: null,
-        language: outcome.language ?? job.language,
-        contextTokens: outcome.contextTokens,
-        finishedAt: status === 'paused' ? null : Date.now(),
-        progress: {
-          ...job.progress,
-          processedSec: outcome.processedSec,
-          activeMs: active.activeBeforeMs + (performance.now() - active.runStartedAt),
-        },
-      }));
-      this.announceOutcome(item, status);
     } catch (error) {
       const classified = classifyInferenceError(error);
       if (classified.kind !== 'cancelled') {
-        this.update(itemId, token, (job) => ({
-          ...job,
-          status: 'failed',
+        this.transitionRun(itemId, token, 'fail', {
           partial: null,
           error: classified.message,
           finishedAt: Date.now(),
-        }));
+        });
         announce(`${sanitizeDisplayName(item.name)} failed: ${classified.message}`, 'assertive');
       }
     } finally {
       active.extraction?.close();
-      if (this.active === active || this.active?.itemId === itemId) this.active = null;
+      if (this.active?.itemId === itemId) this.active = null;
     }
   }
 
-  private applyWindow(itemId: string, token: number, report: WindowReport): void {
+  private makeRunner(
+    itemId: string,
+    token: number,
+    extraction: ExtractionClient,
+    settings: Settings,
+    caps: Capabilities,
+    promptTokens: number[],
+    range: { startSec: number; endSec?: number; durationSec: number | null },
+  ): WindowRunner {
+    const engine = getEngineManager();
+    const job = findItem(itemId)?.job;
+    const before = (job?.segments ?? []).filter((segment) => segment.end <= range.startSec + 0.5);
+    return new WindowRunner(
+      { read: (start, length, signal) => extraction.read(start, length, signal) },
+      { transcribe: (pcm, options, hooks) => engine.transcribe(pcm, options, caps, hooks) },
+      {
+        durationSec: range.durationSec,
+        startSec: range.startSec,
+        ...(range.endSec !== undefined ? { endSec: range.endSec } : {}),
+        language: settings.language === 'auto' ? null : settings.language,
+        detectLanguagePerWindow: settings.language === 'auto' && settings.detectLanguagePerWindow,
+        task: settings.task,
+        promptTokens,
+        conditionOnPreviousText: settings.conditionOnPreviousText,
+        wordTimestamps: settings.wordTimestamps,
+        contextTokens: range.endSec === undefined ? (job?.contextTokens ?? []) : [],
+        detectedLanguage: job?.language ?? null,
+        previousSegments: before.slice(-3),
+      },
+      {
+        onWindow: (report) => this.applyWindow(itemId, token, report, range.endSec === undefined),
+        onPartial: (text, windowStartSec) =>
+          this.update(itemId, token, (current) => ({
+            ...current,
+            partial: { text, startSec: windowStartSec },
+          })),
+        onGap: (gap) => {
+          this.update(itemId, token, (current) => ({ ...current, gaps: [...current.gaps, gap] }));
+        },
+        onRetry: (attempt, message) =>
+          this.update(itemId, token, (current) => ({
+            ...current,
+            note: `Retrying a part of the recording (attempt ${attempt + 1}): ${message}`,
+          })),
+      },
+    );
+  }
+
+  private async openExtraction(
+    itemId: string,
+    token: number,
+    startSec: number,
+    endSec?: number,
+  ): Promise<ExtractionClient | null> {
+    const item = findItem(itemId);
+    const track =
+      item?.probe.status === 'ready' ? selectedTrack(item.probe.info, item.selectedTrackId) : null;
+    if (!item?.file || !track) throw new Error('Select the original file again to continue.');
+    const extraction = await ExtractionClient.open(item.file, track.id, {
+      startSec,
+      ...(endSec !== undefined ? { endSec } : {}),
+    });
+    if (this.active?.token !== token) {
+      extraction.close();
+      return null;
+    }
+    if (this.active) {
+      this.active.extraction = extraction;
+      this.active.runStartedAt = performance.now();
+    }
+    return extraction;
+  }
+
+  private async continueRun(
+    itemId: string,
+    token: number,
+    settings: Settings,
+    caps: Capabilities,
+    promptTokens: number[],
+    totalSec: number | null,
+  ): Promise<void> {
+    const item = findItem(itemId);
+    if (!item) return;
+    const startSec = item.job.progress.processedSec;
+    const extraction = await this.openExtraction(itemId, token, startSec);
+    if (!extraction || !this.active) return;
+    const runner = this.makeRunner(itemId, token, extraction, settings, caps, promptTokens, {
+      startSec,
+      durationSec: totalSec,
+    });
+    this.active.runner = runner;
+    const outcome = await runner.run();
+    this.finishRun(itemId, token, outcome, item);
+  }
+
+  private async retryGaps(
+    itemId: string,
+    token: number,
+    settings: Settings,
+    caps: Capabilities,
+    promptTokens: number[],
+  ): Promise<void> {
+    const item = findItem(itemId);
+    if (!item) return;
+    for (const gap of retryableGaps(item.job.gaps)) {
+      if (this.active?.token !== token) return;
+      // Remove the gap first; the runner reports it again if it still fails.
+      this.update(itemId, token, (job) => ({ ...job, gaps: job.gaps.filter((g) => g !== gap) }));
+      const extraction = await this.openExtraction(itemId, token, gap.start, gap.end);
+      if (!extraction || !this.active) return;
+      const runner = this.makeRunner(itemId, token, extraction, settings, caps, promptTokens, {
+        startSec: gap.start,
+        endSec: gap.end,
+        durationSec: null,
+      });
+      this.active.runner = runner;
+      const outcome = await runner.run();
+      extraction.close();
+      this.active.extraction = null;
+      if (outcome.status === 'cancelled' || outcome.status === 'paused') {
+        this.finishRun(itemId, token, outcome, item);
+        return;
+      }
+    }
+    const gaps = findItem(itemId)?.job.gaps ?? [];
+    this.finishRun(
+      itemId,
+      token,
+      {
+        status: gaps.length > 0 ? 'incomplete' : 'completed',
+        processedSec: findItem(itemId)?.job.progress.processedSec ?? 0,
+        gaps,
+        language: null,
+        contextTokens: findItem(itemId)?.job.contextTokens ?? [],
+        windows: 0,
+      },
+      item,
+    );
+  }
+
+  private finishRun(itemId: string, token: number, outcome: RunOutcome, item: QueueItem): void {
+    const active = this.active;
+    if (!active || active.token !== token) return;
+    const paused = outcome.status === 'paused';
+    const retrying = outcome.processedSec < (findItem(itemId)?.job.progress.processedSec ?? 0);
+    this.transitionRun(itemId, token, EVENT_FOR_OUTCOME[outcome.status], {
+      partial: null,
+      note: null,
+      finishedAt: paused ? null : Date.now(),
+    });
+    this.update(itemId, token, (job) => ({
+      ...job,
+      language: outcome.language ?? job.language,
+      contextTokens: retrying ? job.contextTokens : outcome.contextTokens,
+      progress: {
+        ...job.progress,
+        processedSec: retrying ? job.progress.processedSec : outcome.processedSec,
+        activeMs: active.activeBeforeMs + (performance.now() - active.runStartedAt),
+      },
+    }));
+    const name = sanitizeDisplayName(item.name);
+    const status = findItem(itemId)?.job.status;
+    if (status === 'completed') announce(`${name}: transcription complete.`);
+    else if (status === 'incomplete')
+      announce(`${name}: finished with gaps. Some parts could not be transcribed.`, 'assertive');
+    else if (status === 'paused') announce(`${name}: paused.`);
+  }
+
+  private applyWindow(itemId: string, token: number, report: WindowReport, advance: boolean): void {
     const active = this.active;
     if (!active || active.itemId !== itemId || active.token !== token) return;
     const activeMs = active.activeBeforeMs + (performance.now() - active.runStartedAt);
@@ -246,29 +425,23 @@ export class TranscriptionController {
       partial: null,
       note: null,
       language: report.language ?? job.language,
-      contextTokens: report.contextTokens,
+      contextTokens: advance ? report.contextTokens : job.contextTokens,
       silentRanges: report.skippedSilence
         ? addSilentRange(job.silentRanges, [report.windowStartSec, report.processedSec])
         : job.silentRanges,
       progress: {
         ...job.progress,
-        processedSec: report.processedSec,
+        processedSec: advance
+          ? report.processedSec
+          : Math.max(job.progress.processedSec, report.processedSec),
         windowsDone: job.progress.windowsDone + (report.skippedSilence ? 0 : 1),
         windowsSkipped: job.progress.windowsSkipped + (report.skippedSilence ? 1 : 0),
         suppressedSegments: job.progress.suppressedSegments + report.suppressedSegments,
         activeMs,
         memoryBytes: report.memoryBytes,
-        decodedUntilSec: report.decodedUntilSec,
+        decodedUntilSec: advance ? report.decodedUntilSec : job.progress.decodedUntilSec,
       },
     }));
-  }
-
-  private announceOutcome(item: QueueItem, status: JobStatus): void {
-    const name = sanitizeDisplayName(item.name);
-    if (status === 'completed') announce(`${name}: transcription complete.`);
-    else if (status === 'incomplete')
-      announce(`${name}: finished with gaps. Some parts could not be transcribed.`, 'assertive');
-    else if (status === 'paused') announce(`${name}: paused.`);
   }
 }
 

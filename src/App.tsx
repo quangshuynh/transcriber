@@ -4,6 +4,7 @@ import { Dialog } from './components/Dialog';
 import { DropZone } from './components/DropZone';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
+import { JobControls } from './components/JobControls';
 import { JobProgress } from './components/JobProgress';
 import { ModelManager } from './components/ModelManager';
 import { ModelStatus } from './components/ModelStatus';
@@ -48,7 +49,6 @@ export function App() {
   const items = useAppStore((state) => state.items);
   const addFiles = useAppStore((state) => state.addFiles);
   const removeItem = useAppStore((state) => state.removeItem);
-  const clearQueue = useAppStore((state) => state.clearQueue);
   const selectTrack = useAppStore((state) => state.selectTrack);
   const settings = useAppStore((state) => state.settings);
   const updateSettings = useAppStore((state) => state.updateSettings);
@@ -58,9 +58,8 @@ export function App() {
   const selectedItemId = useAppStore((state) => state.selectedItemId);
   const selectItem = useAppStore((state) => state.selectItem);
   const busy = items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
-  const startable = items.filter(
-    (item) => isItemReady(item) && (item.job.status === 'idle' || item.job.status === 'cancelled'),
-  );
+  const startable = items.filter((item) => isItemReady(item) && item.job.status === 'idle');
+  const [confirmClear, setConfirmClear] = useState(false);
   const shownItem =
     items.find((item) => item.id === selectedItemId) ??
     items.find((item) => item.job.status !== 'idle') ??
@@ -135,7 +134,11 @@ export function App() {
             announce('File removed from the queue.');
           }}
           onClear={() => {
-            clearQueue();
+            if (busy) {
+              setConfirmClear(true);
+              return;
+            }
+            transcriptionController.clearQueue();
             announce('Queue cleared.');
           }}
           onSelectTrack={selectTrack}
@@ -180,7 +183,28 @@ export function App() {
 
         {shownItem ? (
           <>
-            <JobProgress item={shownItem} filesRemaining={filesRemaining} />
+            <JobProgress
+              item={shownItem}
+              filesRemaining={filesRemaining}
+              actions={
+                <JobControls
+                  job={shownItem.job}
+                  fileName={shownItem.name}
+                  onPause={() => transcriptionController.pause(shownItem.id)}
+                  onResume={() => transcriptionController.resume(shownItem.id)}
+                  onCancel={() => {
+                    transcriptionController.cancel(shownItem.id);
+                    announce('Transcription cancelled.');
+                  }}
+                  onContinue={() => transcriptionController.continueJob(shownItem.id)}
+                  onRetryFailed={() => transcriptionController.retryFailed(shownItem.id)}
+                  onStartOver={() => {
+                    transcriptionController.reset(shownItem.id);
+                    announce('Transcript cleared. Select Transcribe to start again.');
+                  }}
+                />
+              }
+            />
             <section className="panel transcript" aria-labelledby="transcript-title">
               <div className="section-heading">
                 <h2 id="transcript-title" className="section-heading__title">
@@ -220,6 +244,29 @@ export function App() {
           refreshKey={engine.status}
         />
       </SettingsDialog>
+      <Dialog
+        open={confirmClear}
+        onClose={() => setConfirmClear(false)}
+        title="Stop and clear the list?"
+        description="Transcription is still running. Clearing the list stops it."
+      >
+        <div className="dialog__actions">
+          <button type="button" className="button" onClick={() => setConfirmClear(false)}>
+            Keep working
+          </button>
+          <button
+            type="button"
+            className="button button--danger"
+            onClick={() => {
+              transcriptionController.clearQueue();
+              setConfirmClear(false);
+              announce('Transcription stopped and queue cleared.');
+            }}
+          >
+            Stop and clear
+          </button>
+        </div>
+      </Dialog>
       <Dialog
         open={privacyOpen}
         onClose={() => setPrivacyOpen(false)}
