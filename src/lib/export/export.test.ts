@@ -284,6 +284,15 @@ describe('file names', () => {
     expect(Array.from(safeFileStem(`${'é'.repeat(400)}.mp4`)).length).toBe(150);
   });
 
+  it('finds a free archive name even when the next numbers are taken', () => {
+    expect(uniqueNames(['talk (2).md', 'talk (3).md', 'talk.md', 'talk.md'])).toEqual([
+      'talk (2).md',
+      'talk (3).md',
+      'talk.md',
+      'talk (4).md',
+    ]);
+  });
+
   it('makes archive names unique case-insensitively', () => {
     expect(uniqueNames(['a.md', 'A.md', 'a.md', 'b.md'])).toEqual([
       'a.md',

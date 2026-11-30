@@ -44,8 +44,12 @@ export function uniqueNames(names: readonly string[]): string[] {
     const dot = name.lastIndexOf('.');
     const stem = dot > 0 ? name.slice(0, dot) : name;
     const extension = dot > 0 ? name.slice(dot) : '';
-    let candidate = `${stem} (${count + 1})${extension}`;
-    while (used.has(candidate.toLowerCase())) candidate = `${stem} (${count + 2})${extension}`;
+    let number = count + 1;
+    let candidate = `${stem} (${number})${extension}`;
+    while (used.has(candidate.toLowerCase())) {
+      number += 1;
+      candidate = `${stem} (${number})${extension}`;
+    }
     used.set(candidate.toLowerCase(), 1);
     return candidate;
   });
