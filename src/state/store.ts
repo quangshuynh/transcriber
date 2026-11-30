@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { guessMediaKind } from '../lib/files/kinds';
-import { addFilesToQueue, moveInQueue, removeFromQueue } from '../lib/jobs/queue';
+import { addFilesToQueue, moveInQueue, removeFromQueue, updateInQueue } from '../lib/jobs/queue';
+import type { ProbeResult } from '../lib/media/types';
 import { createId } from '../lib/util/id';
 import type { QueueItem } from './types';
 
@@ -15,6 +16,8 @@ export interface AppState {
   removeItem: (id: string) => void;
   moveItem: (id: string, direction: -1 | 1) => void;
   clearQueue: () => void;
+  setProbeResult: (id: string, result: ProbeResult) => void;
+  selectTrack: (id: string, trackId: number) => void;
 }
 
 export function createQueueItem(file: File): QueueItem {
@@ -27,6 +30,8 @@ export function createQueueItem(file: File): QueueItem {
     mimeType: file.type,
     kind: guessMediaKind(file),
     addedAt: Date.now(),
+    probe: { status: 'pending' },
+    selectedTrackId: null,
   };
 }
 
@@ -44,4 +49,32 @@ export const useAppStore = create<AppState>()((set, get) => ({
   moveItem: (id, direction) => set((state) => ({ items: moveInQueue(state.items, id, direction) })),
 
   clearQueue: () => set({ items: [] }),
+
+  setProbeResult: (id, result) =>
+    set((state) => ({
+      items: updateInQueue(state.items, id, (item) => {
+        if (!result.ok) {
+          return {
+            ...item,
+            probe: {
+              status: 'failed',
+              problem: result.problem,
+              ...(result.detectedFormat ? { detectedFormat: result.detectedFormat } : {}),
+            },
+          };
+        }
+        const kind = result.info.hasVideo ? 'video' : 'audio';
+        return {
+          ...item,
+          kind,
+          probe: { status: 'ready', info: result.info },
+          selectedTrackId: item.selectedTrackId ?? result.info.defaultAudioTrackId,
+        };
+      }),
+    })),
+
+  selectTrack: (id, trackId) =>
+    set((state) => ({
+      items: updateInQueue(state.items, id, (item) => ({ ...item, selectedTrackId: trackId })),
+    })),
 }));

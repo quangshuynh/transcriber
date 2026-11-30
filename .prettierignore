@@ -7,4 +7,5 @@ node_modules
 package-lock.json
 .cache
 bench-results
-tests/fixtures
+tests/fixtures/media
+tests/fixtures/source

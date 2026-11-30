@@ -7,6 +7,7 @@ import { Header } from './components/Header';
 import { PrivacyDetails, PrivacyNote } from './components/PrivacyNote';
 import { QueueList } from './components/QueueList';
 import { SettingsDialog } from './components/SettingsDialog';
+import { useProbeQueue } from './hooks/useProbeQueue';
 import { useTheme } from './hooks/useTheme';
 import { useWindowFileDrop } from './hooks/useWindowFileDrop';
 import { announce } from './lib/announcer';
@@ -34,6 +35,9 @@ export function App() {
   const addFiles = useAppStore((state) => state.addFiles);
   const removeItem = useAppStore((state) => state.removeItem);
   const clearQueue = useAppStore((state) => state.clearQueue);
+  const selectTrack = useAppStore((state) => state.selectTrack);
+
+  useProbeQueue();
 
   const handleFiles = useCallback(
     (files: File[]) => {
@@ -77,6 +81,7 @@ export function App() {
             clearQueue();
             announce('Queue cleared.');
           }}
+          onSelectTrack={selectTrack}
         />
 
         <PrivacyNote onShowDetails={() => setPrivacyOpen(true)} />

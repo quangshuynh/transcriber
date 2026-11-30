@@ -1,4 +1,10 @@
 import type { MediaKind } from '../lib/files/kinds';
+import type { MediaInfo, MediaProblem } from '../lib/media/types';
+
+export type ProbeState =
+  | { status: 'pending' }
+  | { status: 'ready'; info: MediaInfo }
+  | { status: 'failed'; problem: MediaProblem; detectedFormat?: string };
 
 /** A file the user added. Processing state is attached to the same record as it progresses. */
 export interface QueueItem {
@@ -12,4 +18,7 @@ export interface QueueItem {
   mimeType: string;
   kind: MediaKind;
   addedAt: number;
+  probe: ProbeState;
+  /** Audio track chosen for transcription; null until the file has been inspected. */
+  selectedTrackId: number | null;
 }
