@@ -5,6 +5,13 @@ import type { AudioTrackInfo, MediaInfo, MediaProblem } from './types';
 /** Codecs that browsers generally cannot decode natively; used to give a specific hint. */
 const DOLBY_DTS = new Set(['ac3', 'eac3', 'dts', 'truehd']);
 
+/** Formats to convert to: not the one that failed. WAV needs no browser decoder at all. */
+function conversionTargets(codec: string | null): string {
+  if (codec === 'aac') return 'MP3 or WAV';
+  if (codec === 'mp3') return 'AAC (M4A) or WAV';
+  return 'AAC (M4A), MP3, or WAV';
+}
+
 export function selectedTrack(info: MediaInfo, trackId: number | null): AudioTrackInfo | null {
   return (
     info.audioTracks.find((track) => track.id === trackId) ??
@@ -56,7 +63,7 @@ export function validateMedia(info: MediaInfo, trackId: number | null): MediaPro
       hint:
         track.codec !== null && DOLBY_DTS.has(track.codec)
           ? `${name} audio is not supported by browsers. Convert the audio to AAC or MP3 first, for example with "ffmpeg -i input -vn -c:a aac output.m4a".`
-          : 'Try a current version of Chrome, Edge, Firefox, or Safari, or convert the audio to AAC (M4A) or MP3.',
+          : `Try a current version of Chrome, Edge, Firefox, or Safari, or convert the audio to ${conversionTargets(track.codec)}.`,
     });
   }
 

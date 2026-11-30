@@ -53,6 +53,14 @@ describe('validateMedia', () => {
     expect(problems[0]?.hint).toContain('not supported by browsers');
   });
 
+  it('suggests converting to a format other than the one the browser cannot decode', () => {
+    const hint = (codec: string) =>
+      validateMedia(info({ audioTracks: [track({ codec, decodable: false })] }), 2)[0]?.hint;
+    expect(hint('aac')).toContain('convert the audio to MP3 or WAV');
+    expect(hint('mp3')).toContain('convert the audio to AAC (M4A) or WAV');
+    expect(hint('opus')).toContain('convert the audio to AAC (M4A), MP3, or WAV');
+  });
+
   it('names unknown codecs by their container tag', () => {
     const problems = validateMedia(
       info({ audioTracks: [track({ codec: null, internalCodec: 'samr', decodable: false })] }),
