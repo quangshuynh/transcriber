@@ -44,6 +44,8 @@
   --color-danger-soft: rgb(180 38 28 / 8%);
   --color-warning: #8a5300;
   --color-warning-soft: rgb(138 83 0 / 8%);
+  /* Only for the mark of a completed file (5.4:1 on the surface). */
+  --color-success: #1b7a43;
 
   /* Transcript search highlights */
   --color-highlight: rgb(82 102 235 / 18%);
@@ -131,6 +133,7 @@
   --color-danger-soft: rgb(255 154 143 / 10%);
   --color-warning: #eac27a;
   --color-warning-soft: rgb(234 194 122 / 10%);
+  --color-success: #6ad39a;
 
   --color-highlight: rgb(128 144 255 / 24%);
   --color-highlight-active: rgb(128 144 255 / 48%);

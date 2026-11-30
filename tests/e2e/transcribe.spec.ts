@@ -132,8 +132,10 @@ test('shows progress and can be cancelled, keeping a partial transcript', async 
   await expect(page.getByTestId('job-progress')).toContainText('Transcribing');
 
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // Stopping work in progress is confirmed first.
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel transcription' }).click();
   await waitForStatus(page, ['cancelled'], 10_000);
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -157,7 +159,7 @@ test('pauses and resumes without repeating or losing text', async ({ page }) => 
   test.skip(status === 'completed', 'The recording finished before the pause took effect.');
 
   const before = await transcriptTexts(page);
-  await page.getByRole('button', { name: 'Resume' }).click();
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
   await waitForStatus(page, ['completed']);
   const after = await transcriptTexts(page);
   expect(after.slice(0, before.length)).toEqual(before);
@@ -221,7 +223,7 @@ test('leaves a transcription that is open in another tab alone', async ({ page, 
   await other.close();
 
   // The first tab still owns the job and finishes it.
-  await page.getByRole('button', { name: 'Resume' }).click();
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
   await waitForStatus(page, ['completed']);
 });
 
