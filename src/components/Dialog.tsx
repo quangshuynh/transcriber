@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
 interface DialogProps {
@@ -20,7 +20,9 @@ export function Dialog({ open, title, onClose, children, description, size = 'md
   const titleId = useId();
   const descriptionId = useId();
 
-  useEffect(() => {
+  // Opened and closed during the commit, so the browser has restored focus before any code that
+  // runs after the update decides where focus should go next.
+  useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) {

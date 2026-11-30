@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Announcer } from './components/Announcer';
+import { ConfirmDialog, type Confirmation } from './components/ConfirmDialog';
 import { Dialog } from './components/Dialog';
 import { ExportPanel } from './components/ExportPanel';
 import { DropZone } from './components/DropZone';
@@ -22,6 +23,14 @@ import { useProbeQueue } from './hooks/useProbeQueue';
 import { useTheme } from './hooks/useTheme';
 import { useWindowFileDrop } from './hooks/useWindowFileDrop';
 import { announce } from './lib/announcer';
+import {
+  addFilesButton,
+  firstButton,
+  focusAfterRender,
+  mainLandmark,
+  primaryAction,
+} from './lib/focus';
+import { sanitizeDisplayName } from './lib/text/sanitize';
 import { detectCapabilities } from './lib/gpu/capabilities';
 import { classifyInferenceError } from './lib/gpu/errors';
 import type { ModelId } from './lib/models/registry';
@@ -92,7 +101,7 @@ export function App() {
   }, []);
   const busy = items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
   const startable = items.filter((item) => isItemReady(item) && item.job.status === 'idle');
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const shownItem =
     items.find((item) => item.id === selectedItemId) ??
     items.find((item) => item.job.status !== 'idle') ??
@@ -166,6 +175,11 @@ export function App() {
             void persistence.remove(item.id);
             removeItem(item.id);
             announce('Saved progress discarded.');
+            focusAfterRender(
+              () => document.querySelector<HTMLElement>('.recovery button'),
+              addFilesButton,
+              mainLandmark,
+            );
           }}
         />
 
@@ -193,16 +207,60 @@ export function App() {
         <QueueList
           items={items}
           onRemove={(id) => {
-            removeItem(id);
-            announce('File removed from the queue.');
-          }}
-          onClear={() => {
-            if (busy) {
-              setConfirmClear(true);
+            const item = items.find((candidate) => candidate.id === id);
+            const remove = () => {
+              removeItem(id);
+              announce('File removed from the queue.');
+            };
+            // Without saved history, removing a transcribed file loses its transcript.
+            if (item && !settings.persistHistory && item.job.segments.length > 0) {
+              setConfirmation({
+                title: `Remove ${sanitizeDisplayName(item.name)}?`,
+                description:
+                  'Its transcript is not saved in this browser and will be lost unless you download it first.',
+                confirmLabel: 'Remove',
+                cancelLabel: 'Keep file',
+                onConfirm: () => {
+                  remove();
+                  focusAfterRender(
+                    () => document.querySelector<HTMLElement>('[data-remove]:not([disabled])'),
+                    addFilesButton,
+                    mainLandmark,
+                  );
+                },
+              });
               return;
             }
-            transcriptionController.clearQueue();
-            announce('Queue cleared.');
+            remove();
+          }}
+          onClear={() => {
+            const clear = (message: string) => {
+              transcriptionController.clearQueue();
+              announce(message);
+              focusAfterRender(addFilesButton, mainLandmark);
+            };
+            if (busy) {
+              setConfirmation({
+                title: 'Stop and clear the list?',
+                description: 'Transcription is still running. Clearing the list stops it.',
+                confirmLabel: 'Stop and clear',
+                cancelLabel: 'Keep working',
+                onConfirm: () => clear('Transcription stopped and queue cleared.'),
+              });
+              return;
+            }
+            if (!settings.persistHistory && items.some((item) => item.job.segments.length > 0)) {
+              setConfirmation({
+                title: 'Clear the list?',
+                description:
+                  'Transcripts are not saved in this browser, so any you have not downloaded will be lost.',
+                confirmLabel: 'Clear list',
+                cancelLabel: 'Keep files',
+                onConfirm: () => clear('Queue cleared.'),
+              });
+              return;
+            }
+            clear('Queue cleared.');
           }}
           onSelectTrack={selectTrack}
           selectedItemId={shownItem?.id ?? null}
@@ -228,10 +286,17 @@ export function App() {
             <button
               type="button"
               className="button button--primary button--large"
+              data-primary-action
               disabled={!capabilities || startable.length === 0}
               onClick={() => {
                 transcriptionController.start();
                 announce('Transcription started.');
+                // This button is disabled once every file has started; continue from the
+                // job's controls rather than losing focus.
+                focusAfterRender(
+                  () => firstButton(document.querySelector('[aria-label^="Controls for"]')),
+                  mainLandmark,
+                );
               }}
             >
               {startable.length > 1 ? `Transcribe ${startable.length} files` : 'Transcribe'}
@@ -262,8 +327,24 @@ export function App() {
                   onContinue={() => void resumeItem(shownItem, 'continue')}
                   onRetryFailed={() => transcriptionController.retryFailed(shownItem.id)}
                   onStartOver={() => {
-                    transcriptionController.reset(shownItem.id);
-                    announce('Transcript cleared. Select Transcribe to start again.');
+                    const id = shownItem.id;
+                    const startOver = () => {
+                      transcriptionController.reset(id);
+                      announce('Transcript cleared. Select Transcribe to start again.');
+                      focusAfterRender(primaryAction, mainLandmark);
+                    };
+                    if (shownItem.job.segments.length === 0) {
+                      startOver();
+                      return;
+                    }
+                    const edited = Object.keys(shownItem.job.edits).length > 0;
+                    setConfirmation({
+                      title: 'Start over?',
+                      description: `This deletes the transcript of ${sanitizeDisplayName(shownItem.name)}${edited ? ', including your edits,' : ''} so the file can be transcribed again. Download it first if you want to keep it.`,
+                      confirmLabel: 'Delete transcript',
+                      cancelLabel: 'Keep transcript',
+                      onConfirm: startOver,
+                    });
                   }}
                 />
               }
@@ -328,29 +409,7 @@ export function App() {
           }}
         />
       </SettingsDialog>
-      <Dialog
-        open={confirmClear}
-        onClose={() => setConfirmClear(false)}
-        title="Stop and clear the list?"
-        description="Transcription is still running. Clearing the list stops it."
-      >
-        <div className="dialog__actions">
-          <button type="button" className="button" onClick={() => setConfirmClear(false)}>
-            Keep working
-          </button>
-          <button
-            type="button"
-            className="button button--danger"
-            onClick={() => {
-              transcriptionController.clearQueue();
-              setConfirmClear(false);
-              announce('Transcription stopped and queue cleared.');
-            }}
-          >
-            Stop and clear
-          </button>
-        </div>
-      </Dialog>
+      <ConfirmDialog confirmation={confirmation} onClose={() => setConfirmation(null)} />
       <Dialog
         open={privacyOpen}
         onClose={() => setPrivacyOpen(false)}

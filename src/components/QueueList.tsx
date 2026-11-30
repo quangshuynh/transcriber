@@ -6,6 +6,8 @@ import {
   TriangleExclamationPoint,
   X,
 } from 'lucide-react';
+import { useRef } from 'react';
+import { addFilesButton, focusAfterRender, mainLandmark } from '../lib/focus';
 import { formatBytes } from '../lib/format/bytes';
 import { formatTimestamp } from '../lib/format/time';
 import { channelLabel, codecLabel, sampleRateLabel } from '../lib/media/formats';
@@ -35,7 +37,26 @@ export function QueueList({
   selectedItemId,
   onSelect,
 }: QueueListProps) {
+  const listRef = useRef<HTMLUListElement>(null);
   if (items.length === 0) return null;
+
+  // Removing a file removes the focused button; move focus to the file that took its place, the
+  // one before it, or the Add files button.
+  const removeAndKeepFocus = (id: string) => {
+    const index = items.findIndex((item) => item.id === id);
+    onRemove(id);
+    focusAfterRender(
+      () => {
+        const buttons = listRef.current?.querySelectorAll<HTMLElement>(
+          '[data-remove]:not([disabled])',
+        );
+        return buttons?.[index] ?? buttons?.[index - 1] ?? null;
+      },
+      addFilesButton,
+      mainLandmark,
+    );
+  };
+
   return (
     <section className="panel queue" aria-labelledby="queue-title">
       <div className="section-heading">
@@ -45,17 +66,24 @@ export function QueueList({
         <span className="section-heading__meta">
           {items.length === 1 ? '1 file' : `${items.length} files`}
         </span>
-        <button type="button" className="button button--small" onClick={onClear}>
+        <button
+          type="button"
+          className="button button--small"
+          onClick={() => {
+            onClear();
+            focusAfterRender(addFilesButton, mainLandmark);
+          }}
+        >
           Clear queue
         </button>
       </div>
-      <ul className="queue__list" role="list">
+      <ul ref={listRef} className="queue__list" role="list">
         {items.map((item) => (
           <QueueRow
             key={item.id}
             item={item}
             selected={item.id === selectedItemId}
-            onRemove={onRemove}
+            onRemove={removeAndKeepFocus}
             onSelectTrack={onSelectTrack}
             onSelect={onSelect}
           />
@@ -97,7 +125,7 @@ function QueueRow({ item, selected, onRemove, onSelectTrack, onSelect }: QueueRo
     >
       <Icon className="queue-row__icon" size={20} aria-hidden="true" />
       <div className="queue-row__main">
-        <p className="queue-row__name" title={name}>
+        <p className="queue-row__name" title={name} dir="auto">
           {name}
         </p>
         <dl className="queue-row__facts">
@@ -172,6 +200,7 @@ function QueueRow({ item, selected, onRemove, onSelectTrack, onSelect }: QueueRo
         className="icon-button"
         onClick={() => onRemove(item.id)}
         disabled={busy}
+        data-remove
         aria-label={`Remove ${name}`}
         title={busy ? 'Stop the transcription before removing this file' : 'Remove'}
       >

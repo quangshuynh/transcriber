@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { announce } from '../lib/announcer';
 import { formatTimestamp } from '../lib/format/time';
 import type { JobRecord } from '../lib/storage/db';
@@ -38,6 +38,19 @@ export function HistorySettings({
   const [records, setRecords] = useState<JobRecord[]>([]);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const listRef = useRef<HTMLUListElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  /** After a deletion, the index of the row that should receive focus. */
+  const pendingFocus = useRef<number | null>(null);
+
+  useEffect(() => {
+    const index = pendingFocus.current;
+    if (index === null) return;
+    pendingFocus.current = null;
+    // The next row's Open button, not its Delete button, so a repeated key press is harmless.
+    const buttons = listRef.current?.querySelectorAll<HTMLElement>('[data-open]');
+    (buttons?.[index] ?? buttons?.[index - 1] ?? titleRef.current)?.focus();
+  }, [records]);
 
   useEffect(() => {
     let active = true;
@@ -51,7 +64,7 @@ export function HistorySettings({
 
   return (
     <section className="settings-section" aria-labelledby="settings-history">
-      <h3 id="settings-history" className="settings-section__title">
+      <h3 id="settings-history" className="settings-section__title" ref={titleRef} tabIndex={-1}>
         History and recovery
       </h3>
       <label className="checkbox">
@@ -91,12 +104,12 @@ export function HistorySettings({
         </p>
       ) : null}
       {records.length > 0 ? (
-        <ul className="model-list" role="list" data-testid="history-list">
-          {records.map((record) => (
+        <ul ref={listRef} className="model-list" role="list" data-testid="history-list">
+          {records.map((record, index) => (
             <li key={record.id} className="model-list__item">
               <div className="model-list__main">
                 <p className="model-list__name">
-                  {sanitizeDisplayName(record.file.name)}
+                  <span dir="auto">{sanitizeDisplayName(record.file.name)}</span>
                   <span className="model-list__tier">{STATUS_TEXT[record.status]}</span>
                 </p>
                 <p className="field-hint tabular">
@@ -108,6 +121,7 @@ export function HistorySettings({
                 <button
                   type="button"
                   className="button button--small"
+                  data-open
                   onClick={() => onOpen(record)}
                 >
                   Open
@@ -115,9 +129,11 @@ export function HistorySettings({
                 <button
                   type="button"
                   className="button button--small button--danger"
+                  data-destructive
                   onClick={async () => {
                     await persistence.remove(record.id);
                     announce('Transcript deleted from this browser.');
+                    pendingFocus.current = index;
                     refresh();
                   }}
                 >
@@ -138,6 +154,7 @@ export function HistorySettings({
             onClick={async () => {
               await persistence.clear();
               announce('All saved transcripts deleted from this browser.');
+              pendingFocus.current = 0;
               refresh();
             }}
           >

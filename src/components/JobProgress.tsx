@@ -35,8 +35,15 @@ export function JobProgress({ item, filesRemaining, actions }: JobProgressProps)
   return (
     <section className="panel job" aria-labelledby="job-title" data-testid="job-progress">
       <div className="section-heading">
-        <h2 id="job-title" className="section-heading__title job__title" title={name}>
+        <h2
+          id="job-title"
+          className="section-heading__title job__title"
+          title={name}
+          tabIndex={-1}
+          dir="auto"
+        >
           {name}
+          <span className="visually-hidden">, {STAGE_LABELS[job.status]}</span>
         </h2>
         <span className="job__stage" data-status={job.status}>
           {STAGE_LABELS[job.status]}

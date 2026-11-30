@@ -113,7 +113,8 @@
   justify-self: start;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-pill);
+  /* Half the one-line height: a pill on one line, a rounded card when it wraps. */
+  border-radius: 1.125rem;
   background: var(--color-control);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
@@ -270,6 +271,16 @@
   opacity: 0.45;
 }
 
+/* Unavailable for now but still focusable, so keyboard focus is not lost (e.g. Pausing). */
+.button[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.button[aria-disabled='true']:hover:not(:disabled) {
+  background: var(--color-control);
+}
+
 .button--ghost {
   border-color: var(--color-border-strong);
   background: transparent;
@@ -388,12 +399,16 @@
   flex-wrap: wrap;
   gap: var(--space-1);
   padding: var(--space-1);
-  border-radius: var(--radius-pill);
+  /* Half the one-row height: a pill on one row, a rounded card when options wrap. */
+  border-radius: 1.375rem;
   background: var(--color-control);
 }
 
+/* When options wrap onto several rows on narrow screens, they share each row evenly. */
 .segmented__option {
   position: relative;
+  flex: 1 1 auto;
+  text-align: center;
 }
 
 .segmented__option input {
@@ -405,7 +420,7 @@
 }
 
 .segmented__option span {
-  display: inline-block;
+  display: block;
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-pill);
   font-size: var(--text-sm);
@@ -532,7 +547,7 @@
 }
 
 .dropzone[data-compact] {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   justify-items: start;
   align-items: center;
   padding: var(--space-4) var(--space-4) var(--space-4) var(--space-6);
@@ -687,7 +702,7 @@
   }
 
   .dropzone[data-compact] {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     padding: var(--space-4);
   }
 }
@@ -891,7 +906,8 @@
 
 @media (max-width: 40rem) {
   .options__grid {
-    grid-template-columns: 1fr;
+    /* minmax(0, ...) so a long option label cannot widen the column past the screen. */
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -943,7 +959,7 @@
 
 .stats {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr));
   gap: var(--space-4) var(--space-5);
   font-size: var(--text-sm);
 }
@@ -1067,6 +1083,12 @@
   max-width: 100%;
 }
 
+.editor__nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 .editor__count,
 .editor__stats {
   color: var(--color-text-subtle);
@@ -1116,7 +1138,7 @@
 }
 
 .editor__scroll:not([data-show-timestamps]) .editor-row {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .editor-row[data-edited] {
@@ -1200,7 +1222,7 @@ button.editor-row__time:hover {
 
 @media (max-width: 40rem) {
   .editor-row {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .editor-row__time {
@@ -1350,6 +1372,16 @@ button.editor-row__time:hover {
     width: 100%;
   }
 
+  .editor__search .input-with-icon,
+  .editor__replace > label {
+    flex: 1 1 12rem;
+  }
+
+  .editor__search .input,
+  .editor__replace .input {
+    width: 100%;
+  }
+
   .export__options > * {
     flex: 1 1 100%;
   }
@@ -1360,5 +1392,47 @@ button.editor-row__time:hover {
 
   .export__zip {
     margin-left: 0;
+  }
+}
+
+/* ---------- Forced colors (Windows High Contrast and similar) ---------- */
+
+/* States drawn only with background colors get system colors or outlines instead. */
+@media (forced-colors: active) {
+  .segmented__option input:checked + span {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .progress,
+  .timeline__track {
+    border: 1px solid CanvasText;
+  }
+
+  .progress__fill,
+  .timeline__span {
+    forced-color-adjust: none;
+  }
+
+  .progress__fill,
+  .timeline__span--done {
+    background: Highlight;
+  }
+
+  .timeline__span--silent {
+    background: repeating-linear-gradient(135deg, GrayText 0 3px, Canvas 3px 6px);
+  }
+
+  .timeline__span--failed {
+    background: LinkText;
+  }
+
+  .editor-row[data-match] {
+    outline: 1px dashed CanvasText;
+  }
+
+  .editor-row[data-active] {
+    outline: 2px solid Highlight;
   }
 }

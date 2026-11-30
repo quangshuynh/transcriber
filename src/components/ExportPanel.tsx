@@ -229,7 +229,9 @@ export function ExportPanel({ item, completedItems }: ExportPanelProps) {
           {blocks ? (
             <MarkdownPreview blocks={blocks} />
           ) : (
-            <pre className="export__source">{excerpt.text}</pre>
+            <pre className="export__source" dir="auto">
+              {excerpt.text}
+            </pre>
           )}
         </div>
         {excerpt.truncated ? (
@@ -305,7 +307,7 @@ export function ExportPanel({ item, completedItems }: ExportPanelProps) {
 
 function MarkdownPreview({ blocks }: { blocks: readonly PreviewBlock[] }) {
   return (
-    <div className="markdown-preview">
+    <div className="markdown-preview" dir="auto">
       {blocks.map((block, index) => {
         switch (block.kind) {
           case 'heading':

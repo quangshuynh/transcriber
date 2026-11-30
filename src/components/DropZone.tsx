@@ -53,7 +53,13 @@ export function DropZone({
           <p className="dropzone__title">
             {dragging ? 'Drop to add files' : 'Drop more files here, or'}
           </p>
-          <button type="button" className="button" onClick={openPicker} disabled={disabled}>
+          <button
+            type="button"
+            className="button"
+            onClick={openPicker}
+            disabled={disabled}
+            data-add-files
+          >
             <Plus size={16} aria-hidden="true" />
             Add files
           </button>
@@ -75,6 +81,7 @@ export function DropZone({
             className="button button--ghost"
             onClick={openPicker}
             disabled={disabled}
+            data-add-files
           >
             Choose files
           </button>

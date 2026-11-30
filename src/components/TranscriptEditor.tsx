@@ -14,6 +14,7 @@ import {
   type Match,
 } from '../lib/editor/edits';
 import { announce } from '../lib/announcer';
+import { focusAfterRender } from '../lib/focus';
 import { formatTimestamp } from '../lib/format/time';
 import { stripUnsafeCharacters } from '../lib/text/sanitize';
 import type { TranscriptSegment } from '../lib/transcript/types';
@@ -155,6 +156,8 @@ export function TranscriptEditor({ item }: TranscriptEditorProps) {
         at: Date.now(),
       });
       announce('Segment restored to the original text.');
+      // The restore button disappears with the edit; keep focus on the segment's text.
+      focusAfterRender(() => textAreas.current.get(segment.id));
     },
     [applyEdit, item.id],
   );
@@ -246,31 +249,33 @@ export function TranscriptEditor({ item }: TranscriptEditorProps) {
               }}
             />
           </label>
-          <span className="editor__count tabular" aria-live="polite">
-            {query
-              ? matches.length > 0
-                ? `${Math.min(current, matches.length - 1) + 1} of ${matches.length}`
-                : 'No matches'
-              : ''}
+          <span className="editor__nav">
+            <span className="editor__count tabular" aria-live="polite">
+              {query
+                ? matches.length > 0
+                  ? `${Math.min(current, matches.length - 1) + 1} of ${matches.length}`
+                  : 'No matches'
+                : ''}
+            </span>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Previous match"
+              disabled={matches.length === 0}
+              onClick={() => goTo(-1)}
+            >
+              <ChevronUp size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Next match"
+              disabled={matches.length === 0}
+              onClick={() => goTo(1)}
+            >
+              <ChevronDown size={16} aria-hidden="true" />
+            </button>
           </span>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Previous match"
-            disabled={matches.length === 0}
-            onClick={() => goTo(-1)}
-          >
-            <ChevronUp size={16} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Next match"
-            disabled={matches.length === 0}
-            onClick={() => goTo(1)}
-          >
-            <ChevronDown size={16} aria-hidden="true" />
-          </button>
           <label className="checkbox checkbox--inline">
             <input
               type="checkbox"
@@ -393,7 +398,7 @@ export function TranscriptEditor({ item }: TranscriptEditorProps) {
                   <span className="editor-row__time tabular">
                     {formatTimestamp(job.partial?.startSec ?? 0)}
                   </span>
-                  <p className="editor-row__partial">
+                  <p className="editor-row__partial" dir="auto">
                     {stripUnsafeCharacters(job.partial?.text ?? '')}
                   </p>
                 </div>
@@ -496,6 +501,7 @@ const EditorRow = memo(function EditorRow({
           registerTextArea(segment.id, element);
         }}
         className="editor-row__text"
+        dir="auto"
         rows={1}
         value={value}
         readOnly={showOriginal}
