@@ -33,6 +33,36 @@ export async function saveJob(db: Db, record: JobRecord): Promise<void> {
 }
 
 /**
+ * Changes a stored job in one transaction: the record is read and written together, so the
+ * queue (saving positions) and a job's own progress never undo each other's changes. Nothing
+ * is written when the job is not stored or `update` returns undefined.
+ */
+export async function updateJob(
+  db: Db,
+  jobId: string,
+  update: (record: JobRecord) => JobRecord | undefined,
+): Promise<JobRecord | undefined> {
+  const tx = db.transaction('jobs', 'readwrite');
+  const existing = await tx.store.get(jobId);
+  const next = existing ? update(existing) : undefined;
+  if (next) await tx.store.put(next);
+  await tx.done;
+  return next;
+}
+
+/** Stores `record` if the job is not stored yet; otherwise applies `update` to the stored one. */
+export async function upsertJob(
+  db: Db,
+  record: JobRecord,
+  update: (existing: JobRecord) => JobRecord,
+): Promise<void> {
+  const tx = db.transaction('jobs', 'readwrite');
+  const existing = await tx.store.get(record.id);
+  await tx.store.put(existing ? update(existing) : record);
+  await tx.done;
+}
+
+/**
  * Stores a window's new segments and the job's new checkpoint in one transaction. Either both
  * are written or neither is, so a crash between windows can never leave segments without the
  * matching position (which would duplicate them on resume) or the reverse (which would lose
@@ -91,6 +121,36 @@ export async function deleteJob(db: Db, jobId: string): Promise<void> {
   await tx.objectStore('segments').delete(segmentRange(jobId));
   await tx.objectStore('documents').delete(jobId);
   await tx.objectStore('jobs').delete(jobId);
+  await tx.done;
+}
+
+/**
+ * Discards a job's transcript, edits, and progress in one transaction, keeping the file's
+ * identity and place in the queue, so it waits to be transcribed again from the start.
+ */
+export async function resetJob(db: Db, jobId: string): Promise<void> {
+  const tx = db.transaction(['jobs', 'segments', 'documents'], 'readwrite');
+  const jobs = tx.objectStore('jobs');
+  const existing = await jobs.get(jobId);
+  if (existing) {
+    await tx.objectStore('segments').delete(segmentRange(jobId));
+    await tx.objectStore('documents').delete(jobId);
+    await jobs.put({
+      ...existing,
+      status: 'waiting',
+      settings: null,
+      device: null,
+      processedSec: 0,
+      contextTokens: [],
+      detectedLanguage: null,
+      gaps: [],
+      silentRanges: [],
+      windowsDone: 0,
+      activeMs: 0,
+      completedAt: null,
+      updatedAt: Date.now(),
+    });
+  }
   await tx.done;
 }
 

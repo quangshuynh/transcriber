@@ -14,7 +14,7 @@ vi.mock('./file-access', () => ({
   fileFromHandle: async () => picked.handleFile,
 }));
 
-const { ensureFile } = await import('./recovery');
+const { ensureFile, reattachFiles } = await import('./recovery');
 const { getDb } = await import('./persistence');
 
 // 2 MiB, so the fingerprint covers distinct first and last mebibytes.
@@ -104,6 +104,26 @@ describe('reselecting the file of a recovered job', () => {
     await expect(ensureFile(item)).resolves.toBe(false);
     expect(stored().file).toBeNull();
     expect(stored().job.error).toBeNull();
+  });
+
+  it('attaches a file added again to its restored entry instead of adding it twice', async () => {
+    const original = recording(7);
+    await recoveredItem(original);
+    const other = new File(['other'], 'other.mp4', { lastModified: 3 });
+    const result = await reattachFiles([new File([original], original.name, original), other]);
+    expect(result.attached.map((item) => item.id)).toEqual(['job-1']);
+    expect(result.unmatched).toEqual([other]);
+    expect(result.mismatched).toEqual([]);
+    expect(stored().file?.name).toBe('interview.mp4');
+  });
+
+  it('does not attach a different recording that only looks the same', async () => {
+    await recoveredItem(recording(7));
+    const lookalike = recording(8);
+    const result = await reattachFiles([lookalike]);
+    expect(result.attached).toEqual([]);
+    expect(result.mismatched).toEqual([lookalike]);
+    expect(stored().file).toBeNull();
   });
 
   it('reopens a remembered file handle without asking, after verifying it', async () => {

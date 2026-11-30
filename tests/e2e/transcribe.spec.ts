@@ -110,9 +110,14 @@ test('works offline once the model has been downloaded', async ({ page, context 
   });
   await page.reload();
   await expect(page.getByText('Downloaded. Works offline.')).toBeVisible();
+  // The transcript finished before the reload is still in the queue.
+  await expect(queueRows(page).first()).toHaveAttribute('data-status', 'completed');
   await addFiles(page, 'speech.m4a');
   await transcribe(page);
-  await waitForStatus(page, ['completed']);
+  const added = queueRows(page).nth(1);
+  await expect(added).toContainText('speech.m4a');
+  await waitForStatus(page, ['completed'], 150_000, added);
+  await expect(page.getByTestId('job-progress')).toContainText('speech.m4a');
   expect(words((await transcriptTexts(page)).join(' '))).toContain(JFK);
   expect(attempts).toEqual([]);
 });

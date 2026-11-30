@@ -299,7 +299,8 @@ export class TranscriptionController {
       const { [itemId]: _removed, ...rest } = state.editHistory;
       return { editHistory: rest };
     });
-    void persistence.remove(itemId);
+    // The stored job keeps its place in the queue, without its transcript.
+    void persistence.resetJob(itemId);
   }
 
   /** Stops everything and empties the list. */

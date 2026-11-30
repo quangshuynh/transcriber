@@ -17,7 +17,22 @@ export interface FileIdentity {
   fingerprint: string | null;
 }
 
+export interface StoredJobSettings {
+  modelId: ModelId;
+  language: string;
+  task: 'transcribe' | 'translate';
+  wordTimestamps: boolean;
+  // The rest of the options a job runs with (absent in records saved by version 1.0).
+  device?: DevicePreference;
+  initialPrompt?: string;
+  conditionOnPreviousText?: boolean;
+  detectLanguagePerWindow?: boolean;
+}
+
 export type StoredJobStatus =
+  /** In the queue, not started yet. */
+  | 'waiting'
+  /** Written by version 1.0 for a job about to start; read as interrupted. */
   | 'queued'
   | 'running'
   | 'paused'
@@ -35,18 +50,15 @@ export interface JobRecord {
   /** Media details captured when the job started, so a recovered job can be shown without the file. */
   media: MediaInfo;
   trackId: number;
-  settings: {
-    modelId: ModelId;
-    language: string;
-    task: 'transcribe' | 'translate';
-    wordTimestamps: boolean;
-    // The rest of the options a job runs with (absent in records saved by version 1.0).
-    device?: DevicePreference;
-    initialPrompt?: string;
-    conditionOnPreviousText?: boolean;
-    detectLanguagePerWindow?: boolean;
-  };
+  /** The options the job runs with; null until it first starts. */
+  settings: StoredJobSettings | null;
   status: StoredJobStatus;
+  /**
+   * Position in the queue of the tab that has the job open, so the queue can be restored in
+   * order after a reload; null once the job was taken out of the queue (it stays in History).
+   * Absent in records saved by version 1.0.
+   */
+  queueIndex?: number | null;
   /** Device the model last ran on (absent in records saved by older versions). */
   device?: InferenceDevice | null;
   /** Everything before this media time is transcribed and stored. */

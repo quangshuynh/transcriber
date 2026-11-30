@@ -41,13 +41,27 @@ import { useAppStore } from './state/store';
 import { transcriptionController } from './services/transcription-controller';
 import { claimJob, syncJobClaims } from './services/job-locks';
 import { persistence, recordToItem } from './services/persistence';
-import { ensureFile } from './services/recovery';
+import { ensureFile, reattachFiles } from './services/recovery';
 import { pickFilesWithHandles, supportsFileHandles } from './services/file-access';
 import type { QueueItem } from './state/types';
 
-function describeAdded(added: number, duplicates: number): string {
+function describeAdded(added: number, duplicates: number, reattached = 0, mismatched = 0) {
   const parts: string[] = [];
   if (added > 0) parts.push(added === 1 ? 'Added 1 file.' : `Added ${added} files.`);
+  if (reattached > 0) {
+    parts.push(
+      reattached === 1
+        ? 'Selected the original file of 1 saved transcription again.'
+        : `Selected the original files of ${reattached} saved transcriptions again.`,
+    );
+  }
+  if (mismatched > 0) {
+    parts.push(
+      mismatched === 1
+        ? '1 file has the name of a saved transcription but different contents, so it was not added.'
+        : `${mismatched} files have the names of saved transcriptions but different contents, so they were not added.`,
+    );
+  }
   if (duplicates > 0) {
     parts.push(
       duplicates === 1
@@ -65,7 +79,6 @@ export function App() {
 
   const items = useAppStore((state) => state.items);
   const addFiles = useAppStore((state) => state.addFiles);
-  const removeItem = useAppStore((state) => state.removeItem);
   const selectTrack = useAppStore((state) => state.selectTrack);
   const settings = useAppStore((state) => state.settings);
   const updateSettings = useAppStore((state) => state.updateSettings);
@@ -92,19 +105,31 @@ export function App() {
     syncJobClaims(itemIds === '' ? [] : itemIds.split('\n'));
   }, [itemIds]);
 
+  // The queue as it was when the page was last closed; from then on, its order and contents are
+  // stored as they change (only after restoring, so restored jobs are not taken for removed ones).
   useEffect(() => {
     let active = true;
-    void persistence.recover().then((recovered) => {
-      if (!active || recovered.length === 0) return;
-      restoreItems(recovered);
-      announce(
-        recovered.length === 1
-          ? 'An unfinished transcription was recovered.'
-          : `${recovered.length} unfinished transcriptions were recovered.`,
-      );
+    let disconnect: (() => void) | null = null;
+    void persistence.restoreQueue().then((restored) => {
+      if (!active) return;
+      if (restored.length > 0) {
+        restoreItems(restored);
+        const unfinished = restored.filter(
+          (item) => item.job.status === 'interrupted' || item.job.status === 'paused',
+        ).length;
+        announce(
+          unfinished === 0
+            ? 'Your queue was restored.'
+            : unfinished === 1
+              ? 'Your queue was restored, with 1 unfinished transcription.'
+              : `Your queue was restored, with ${unfinished} unfinished transcriptions.`,
+        );
+      }
+      disconnect = persistence.connectQueue();
     });
     return () => {
       active = false;
+      disconnect?.();
     };
   }, [restoreItems]);
 
@@ -157,12 +182,27 @@ export function App() {
     };
   }, [setCapabilities]);
 
+  // Files added again after a reload go back to their saved transcriptions (once verified)
+  // instead of being queued twice.
   const handleFiles = useCallback(
-    (files: File[]) => {
-      const { added, duplicates } = addFiles(files);
-      announce(describeAdded(added.length, duplicates.length));
+    (files: File[], handles?: ReadonlyMap<File, FileSystemFileHandle>) => {
+      const add = (rest: File[], reattached = 0, mismatched = 0) => {
+        const { added, duplicates } = addFiles(rest);
+        for (const item of added) {
+          const handle = item.file ? handles?.get(item.file) : undefined;
+          if (item.file && handle) attachFile(item.id, item.file, handle);
+        }
+        announce(describeAdded(added.length, duplicates.length, reattached, mismatched));
+      };
+      if (!useAppStore.getState().items.some((item) => item.file === null)) {
+        add(files);
+        return;
+      }
+      void reattachFiles(files, handles).then((result) =>
+        add(result.unmatched, result.attached.length, result.mismatched.length),
+      );
     },
-    [addFiles],
+    [addFiles, attachFile],
   );
 
   const dragging = useWindowFileDrop(handleFiles);
@@ -194,7 +234,7 @@ export function App() {
           onShow={(item) => selectItem(item.id)}
           onDiscard={(item) => {
             void persistence.remove(item.id);
-            removeItem(item.id);
+            transcriptionController.removeJob(item.id);
             announce('Saved progress discarded.');
             focusAfterRender(
               () => document.querySelector<HTMLElement>('.recovery button'),
@@ -213,12 +253,10 @@ export function App() {
                 onChooseFiles: () => {
                   void pickFilesWithHandles().then((picked) => {
                     if (!picked) return;
-                    const { added } = addFiles(picked.map((entry) => entry.file));
-                    for (const item of added) {
-                      const match = picked.find((entry) => entry.file === item.file);
-                      if (match) attachFile(item.id, match.file, match.handle);
-                    }
-                    announce(describeAdded(added.length, picked.length - added.length));
+                    handleFiles(
+                      picked.map((entry) => entry.file),
+                      new Map(picked.map((entry) => [entry.file, entry.handle])),
+                    );
                   });
                 },
               }
