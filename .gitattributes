@@ -1,0 +1,18 @@
+# Normalize line endings for source files across platforms.
+* text=auto eol=lf
+
+# Binary media fixtures and images.
+*.mp4 binary
+*.m4a binary
+*.mov binary
+*.mkv binary
+*.webm binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.flac binary
+*.aac binary
+*.avi binary
+*.png binary
+*.jpg binary
+*.ico binary

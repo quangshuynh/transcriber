@@ -1,0 +1,37 @@
+# Dependencies
+node_modules
+
+# Build output
+dist
+dist-ssr
+*.tsbuildinfo
+
+# Test output
+coverage
+test-results
+playwright-report
+blob-report
+playwright/.cache
+
+# Local model and benchmark caches (never committed)
+.cache
+bench-results
+
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Environment and local overrides
+*.local
+.env
+.env.*
+
+# Editors and OS files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.suo
+*.sw?
