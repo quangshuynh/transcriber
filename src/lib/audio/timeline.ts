@@ -8,8 +8,10 @@
  */
 
 export type AlignedPiece =
-  | { kind: 'audio'; data: Float32Array }
-  | { kind: 'silence'; frames: number }
+  /** Audio at `sampleRate` whose first sample plays at `atSec`. */
+  | { kind: 'audio'; atSec: number; sampleRate: number; data: Float32Array }
+  /** `frames` samples of silence (at the current rate) starting at `atSec`. */
+  | { kind: 'silence'; atSec: number; frames: number }
   /** The sample rate changed; downstream resamplers must be flushed and restarted. */
   | { kind: 'rate-change'; sampleRate: number; atSec: number };
 
@@ -87,7 +89,7 @@ export class TimelineAligner {
       } else {
         const frames = Math.round(delta * this.rate);
         if (frames > 0) {
-          pieces.push({ kind: 'silence', frames });
+          pieces.push({ kind: 'silence', atSec: expected, frames });
           this.runFrames += frames;
           this.discontinuities.push({ kind: 'gap', atSec: expected, durationSec: delta });
         }
@@ -106,7 +108,7 @@ export class TimelineAligner {
       }
     }
 
-    pieces.push({ kind: 'audio', data: chunk });
+    pieces.push({ kind: 'audio', atSec: this.positionSec, sampleRate: this.rate, data: chunk });
     this.runFrames += chunk.length;
     this.started = true;
     return pieces;

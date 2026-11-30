@@ -38,6 +38,15 @@ describe('TimelineAligner', () => {
     expect(aligner.discontinuities).toEqual([{ kind: 'gap', atSec: 0.1, durationSec: 0.4 }]);
   });
 
+  it('labels every piece with the media time where it starts', () => {
+    const aligner = new TimelineAligner({ startSec: 10 });
+    const pieces = aligner.push(10.5, frames(100), RATE);
+    expect(pieces.map((piece) => [piece.kind, piece.atSec])).toEqual([
+      ['silence', 10],
+      ['audio', 10.5],
+    ]);
+  });
+
   it('inserts leading silence when audio starts after the media start', () => {
     const aligner = new TimelineAligner({ startSec: 0 });
     expect(render(aligner.push(2, frames(10), RATE))).toHaveLength(2010);
