@@ -75,6 +75,13 @@ async function describeAudioTrack(track: InputAudioTrack, number: number): Promi
   } catch {
     decodable = false;
   }
+  let durationSec: number | null;
+  try {
+    const value = await track.input.getDurationFromMetadata([track]);
+    durationSec = value !== null && Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    durationSec = null;
+  }
   return {
     id: track.id,
     number,
@@ -87,6 +94,7 @@ async function describeAudioTrack(track: InputAudioTrack, number: number): Promi
     name: name && name.trim() ? name.trim() : null,
     isDefault: disposition.default,
     decodable,
+    durationSec,
   };
 }
 

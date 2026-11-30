@@ -1,5 +1,6 @@
 import type { MediaKind } from '../lib/files/kinds';
 import type { MediaInfo, MediaProblem } from '../lib/media/types';
+import type { JobState } from './job';
 
 export type ProbeState =
   | { status: 'pending' }
@@ -21,4 +22,5 @@ export interface QueueItem {
   probe: ProbeState;
   /** Audio track chosen for transcription; null until the file has been inspected. */
   selectedTrackId: number | null;
+  job: JobState;
 }

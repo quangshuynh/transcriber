@@ -16,6 +16,7 @@ function track(overrides: Partial<AudioTrackInfo> = {}): AudioTrackInfo {
     name: null,
     isDefault: true,
     decodable: true,
+    durationSec: 120,
     ...overrides,
   };
 }

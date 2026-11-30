@@ -40,7 +40,8 @@ function isAudioTrackInfo(value: unknown): value is AudioTrackInfo {
     isNullableString(value.language) &&
     isNullableString(value.name) &&
     typeof value.isDefault === 'boolean' &&
-    typeof value.decodable === 'boolean'
+    typeof value.decodable === 'boolean' &&
+    isNullableNumber(value.durationSec)
   );
 }
 

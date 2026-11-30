@@ -4,6 +4,7 @@ import { Dialog } from './components/Dialog';
 import { DropZone } from './components/DropZone';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
+import { JobProgress } from './components/JobProgress';
 import { ModelManager } from './components/ModelManager';
 import { ModelStatus } from './components/ModelStatus';
 import { PrivacyDetails, PrivacyNote } from './components/PrivacyNote';
@@ -11,6 +12,7 @@ import { ProcessingSettings } from './components/ProcessingSettings';
 import { QueueList } from './components/QueueList';
 import { SettingsDialog } from './components/SettingsDialog';
 import { TranscriptionOptions } from './components/TranscriptionOptions';
+import { TranscriptPreview } from './components/TranscriptPreview';
 import { useModelCacheStatus } from './hooks/useModelCache';
 import { useProbeQueue } from './hooks/useProbeQueue';
 import { useTheme } from './hooks/useTheme';
@@ -20,7 +22,10 @@ import { detectCapabilities } from './lib/gpu/capabilities';
 import { classifyInferenceError } from './lib/gpu/errors';
 import type { ModelId } from './lib/models/registry';
 import { effectiveDevice, effectiveModelId, getEngineManager } from './services/engine';
+import { ACTIVE_STATUSES } from './state/job';
+import { isItemReady } from './state/selectors';
 import { useAppStore } from './state/store';
+import { transcriptionController } from './services/transcription-controller';
 
 function describeAdded(added: number, duplicates: number): string {
   const parts: string[] = [];
@@ -50,6 +55,17 @@ export function App() {
   const capabilities = useAppStore((state) => state.capabilities);
   const setCapabilities = useAppStore((state) => state.setCapabilities);
   const engine = useAppStore((state) => state.engine);
+  const selectedItemId = useAppStore((state) => state.selectedItemId);
+  const selectItem = useAppStore((state) => state.selectItem);
+  const busy = items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
+  const startable = items.filter(
+    (item) => isItemReady(item) && (item.job.status === 'idle' || item.job.status === 'cancelled'),
+  );
+  const shownItem =
+    items.find((item) => item.id === selectedItemId) ??
+    items.find((item) => item.job.status !== 'idle') ??
+    null;
+  const filesRemaining = items.filter((item) => ACTIVE_STATUSES.includes(item.job.status)).length;
   const modelId = capabilities ? effectiveModelId(settings, capabilities) : null;
   const device = capabilities ? effectiveDevice(settings, capabilities) : null;
   const cacheStatus = useModelCacheStatus(modelId, device, capabilities, engine.status);
@@ -123,13 +139,15 @@ export function App() {
             announce('Queue cleared.');
           }}
           onSelectTrack={selectTrack}
+          selectedItemId={shownItem?.id ?? null}
+          onSelect={selectItem}
         />
 
         <TranscriptionOptions
           settings={settings}
           capabilities={capabilities}
           cacheStatus={cacheStatus}
-          disabled={false}
+          disabled={busy}
           onChange={updateSettings}
         >
           <ModelStatus
@@ -140,7 +158,44 @@ export function App() {
             }
             onRetry={engine.modelId ? () => loadModel(engine.modelId as ModelId) : undefined}
           />
+          <div className="options__actions">
+            <button
+              type="button"
+              className="button button--primary button--large"
+              disabled={!capabilities || startable.length === 0}
+              onClick={() => {
+                transcriptionController.start();
+                announce('Transcription started.');
+              }}
+            >
+              {startable.length > 1 ? `Transcribe ${startable.length} files` : 'Transcribe'}
+            </button>
+            {items.length === 0 ? (
+              <p className="field-hint">Add a video or audio file to start.</p>
+            ) : startable.length === 0 && !busy ? (
+              <p className="field-hint">Every file in the list has been processed.</p>
+            ) : null}
+          </div>
         </TranscriptionOptions>
+
+        {shownItem ? (
+          <>
+            <JobProgress item={shownItem} filesRemaining={filesRemaining} />
+            <section className="panel transcript" aria-labelledby="transcript-title">
+              <div className="section-heading">
+                <h2 id="transcript-title" className="section-heading__title">
+                  Transcript
+                </h2>
+                <span className="section-heading__meta">
+                  {shownItem.job.segments.length === 1
+                    ? '1 segment'
+                    : `${shownItem.job.segments.length} segments`}
+                </span>
+              </div>
+              <TranscriptPreview job={shownItem.job} />
+            </section>
+          </>
+        ) : null}
       </main>
       <Footer onShowPrivacy={() => setPrivacyOpen(true)} />
 

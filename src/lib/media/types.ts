@@ -29,6 +29,8 @@ export interface AudioTrackInfo {
   isDefault: boolean;
   /** Whether this browser can decode the codec. */
   decodable: boolean;
+  /** Length of this track from the file's metadata, in seconds, or null when unknown. */
+  durationSec: number | null;
 }
 
 export interface MediaInfo {

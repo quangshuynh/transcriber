@@ -36,6 +36,63 @@ export function toDb(rms: number): number {
   return rms > 0 ? 20 * Math.log10(rms) : Number.NEGATIVE_INFINITY;
 }
 
+/** One flag per 20 ms frame: 1 when the frame is audible (above the activity threshold). */
+export function activityProfile(pcm: Float32Array, options: SilenceOptions = {}): Uint8Array {
+  const sampleRate = options.sampleRate ?? 16000;
+  const threshold = options.activityThresholdDb ?? -50;
+  const frameSize = Math.max(1, Math.round(sampleRate * FRAME_SEC));
+  const frames = Math.ceil(pcm.length / frameSize);
+  const profile = new Uint8Array(frames);
+  for (let f = 0; f < frames; f++) {
+    const from = f * frameSize;
+    const to = Math.min(pcm.length, from + frameSize);
+    let squares = 0;
+    for (let i = from; i < to; i++) {
+      const value = pcm[i] as number;
+      squares += value * value;
+    }
+    profile[f] = toDb(Math.sqrt(squares / (to - from))) > threshold ? 1 : 0;
+  }
+  return profile;
+}
+
+/** Seconds of audible audio between two offsets (seconds from the start of the profile). */
+export function audibleSeconds(profile: Uint8Array, fromSec: number, toSec: number): number {
+  const first = Math.max(0, Math.floor(fromSec / FRAME_SEC));
+  const last = Math.min(profile.length, Math.ceil(toSec / FRAME_SEC));
+  let count = 0;
+  for (let f = first; f < last; f++) count += profile[f] as number;
+  return count * FRAME_SEC;
+}
+
+/**
+ * Describes a short burst of sound at the very start of a profile: where it ends and where the
+ * next sound begins (null when the rest is silent). Returns null when the profile does not
+ * start with sound.
+ */
+export function leadingFragment(
+  profile: Uint8Array,
+): { endSec: number; nextSoundSec: number | null } | null {
+  if (profile[0] !== 1) return null;
+  let f = 0;
+  while (f < profile.length && profile[f] === 1) f++;
+  const end = f;
+  while (f < profile.length && profile[f] === 0) f++;
+  return { endSec: end * FRAME_SEC, nextSoundSec: f < profile.length ? f * FRAME_SEC : null };
+}
+
+/**
+ * True when text attributed to [startSec, endSec] cannot be speech because the audio there is
+ * silent: Whisper's best-known hallucination. Deliberately conservative: a segment is only
+ * rejected when its first two seconds are silent *and* it contains almost no sound at all, so
+ * real words with stretched timestamps are kept.
+ */
+export function isSilentSegment(profile: Uint8Array, startSec: number, endSec: number): boolean {
+  const head = audibleSeconds(profile, startSec, Math.min(endSec, startSec + 2));
+  const whole = audibleSeconds(profile, startSec, Math.max(endSec, startSec + 0.5));
+  return head < 0.1 && whole < 0.3;
+}
+
 export function analyzeWindow(pcm: Float32Array, options: SilenceOptions = {}): WindowAnalysis {
   const sampleRate = options.sampleRate ?? 16000;
   const threshold = options.activityThresholdDb ?? -50;

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { PcmAssembler } from './assembler';
 import { PcmRingBuffer } from './pcm-buffer';
-import { analyzeWindow, toDb } from './silence';
+import {
+  activityProfile,
+  analyzeWindow,
+  audibleSeconds,
+  isSilentSegment,
+  leadingFragment,
+  toDb,
+} from './silence';
 
 const ramp = (from: number, count: number) =>
   Float32Array.from({ length: count }, (_, i) => from + i);
@@ -119,5 +126,75 @@ describe('analyzeWindow', () => {
     expect(toDb(1)).toBe(0);
     expect(toDb(0.1)).toBeCloseTo(-20, 6);
     expect(toDb(0)).toBe(Number.NEGATIVE_INFINITY);
+  });
+});
+
+describe('silent segment detection', () => {
+  // 30 s window: speech 0-11 s, digital silence 11-21 s, speech 21-30 s.
+  const pcm = Float32Array.from({ length: 16000 * 30 }, (_, i) =>
+    i < 16000 * 11 || i >= 16000 * 21 ? 0.2 * Math.sin(i / 5) : 0,
+  );
+  const profile = activityProfile(pcm);
+
+  it('measures audible time within a range', () => {
+    expect(audibleSeconds(profile, 0, 11)).toBeCloseTo(11, 1);
+    expect(audibleSeconds(profile, 11, 21)).toBe(0);
+    expect(audibleSeconds(profile, 20, 22)).toBeCloseTo(1, 1);
+  });
+
+  it('rejects text placed entirely over silence, even if it touches speech at the end', () => {
+    expect(isSilentSegment(profile, 11.5, 21.2)).toBe(true);
+  });
+
+  it('keeps real speech, including short words with stretched timestamps', () => {
+    expect(isSilentSegment(profile, 0, 11)).toBe(false);
+    // A short word at the start of a segment whose end runs into the silence.
+    expect(isSilentSegment(profile, 10.6, 20)).toBe(false);
+    // A segment whose start is early but which mostly covers speech.
+    expect(isSilentSegment(profile, 19, 30)).toBe(false);
+  });
+});
+
+describe('leadingFragment', () => {
+  const profileOf = (parts: [number, boolean][]) =>
+    activityProfile(
+      Float32Array.from(
+        parts.flatMap(([seconds, loud]) =>
+          Array.from({ length: Math.round(seconds * 16000) }, (_, i) =>
+            loud ? 0.3 * Math.sin(i / 4) : 0,
+          ),
+        ),
+      ),
+    );
+
+  it('describes a short burst of sound at the start and the silence after it', () => {
+    const fragment = leadingFragment(
+      profileOf([
+        [0.34, true],
+        [10, false],
+        [2, true],
+      ]),
+    );
+    expect(fragment?.endSec).toBeCloseTo(0.34, 1);
+    expect(fragment?.nextSoundSec).toBeCloseTo(10.34, 1);
+  });
+
+  it('returns null when the window starts silent and null next sound for trailing silence', () => {
+    expect(
+      leadingFragment(
+        profileOf([
+          [1, false],
+          [1, true],
+        ]),
+      ),
+    ).toBeNull();
+    expect(
+      leadingFragment(
+        profileOf([
+          [0.5, true],
+          [3, false],
+        ]),
+      )?.nextSoundSec,
+    ).toBeNull();
   });
 });

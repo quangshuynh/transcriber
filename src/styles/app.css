@@ -883,3 +883,148 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- Primary action ---------- */
+
+.options__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding-top: var(--space-2);
+}
+
+.queue-row__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.queue-row[data-selected] .queue-row__name {
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-strong);
+  text-underline-offset: 0.25em;
+}
+
+/* ---------- Job progress ---------- */
+
+.job__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job__stage,
+.job__percent {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.job__stage[data-status='incomplete'],
+.job__stage[data-status='failed'] {
+  color: var(--color-danger);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: var(--space-4) var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.stats > div {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.stats dt {
+  color: var(--color-text-subtle);
+}
+
+.stats dd {
+  color: var(--color-text);
+}
+
+/* ---------- Recording timeline ---------- */
+
+.timeline {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.timeline__track {
+  position: relative;
+  height: 0.75rem;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-timeline-pending);
+}
+
+.timeline__span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.timeline__span--done {
+  background: var(--color-timeline-done);
+  transition: width var(--duration-base) linear;
+}
+
+.timeline__span--silent {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-timeline-silent) 0 3px,
+    transparent 3px 6px
+  );
+}
+
+.timeline__span--failed {
+  background: var(--color-timeline-failed);
+}
+
+.timeline__scale {
+  display: flex;
+  justify-content: space-between;
+  color: var(--color-text-subtle);
+  font-size: var(--text-xs);
+}
+
+/* ---------- Transcript ---------- */
+
+.transcript-preview {
+  display: grid;
+  gap: var(--space-3);
+  max-height: 32rem;
+  overflow-y: auto;
+  padding-right: var(--space-2);
+}
+
+.transcript-line {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  gap: var(--space-4);
+  line-height: 1.6;
+}
+
+.transcript-line__time {
+  padding-top: 0.15em;
+  color: var(--color-text-subtle);
+  font-size: var(--text-sm);
+}
+
+.transcript-line--partial .transcript-line__text {
+  color: var(--color-text-subtle);
+}
+
+@media (max-width: 40rem) {
+  .transcript-line {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}

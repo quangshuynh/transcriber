@@ -7,6 +7,7 @@ import { createId } from '../lib/util/id';
 import type { EngineState } from '../services/engine-manager';
 import { INITIAL_ENGINE_STATE } from '../services/engine-manager';
 import { loadSettings, saveSettings, type Settings } from './settings';
+import { createJobState, type JobState } from './job';
 import type { QueueItem } from './types';
 
 export interface AddFilesSummary {
@@ -23,6 +24,10 @@ export interface AppState {
   updateSettings: (patch: Partial<Settings>) => void;
   setCapabilities: (capabilities: Capabilities) => void;
   setEngineState: (engine: EngineState) => void;
+  /** Item whose transcript is shown. */
+  selectedItemId: string | null;
+  selectItem: (id: string | null) => void;
+  updateJob: (id: string, update: (job: JobState) => JobState) => void;
   addFiles: (files: readonly File[]) => AddFilesSummary;
   removeItem: (id: string) => void;
   moveItem: (id: string, direction: -1 | 1) => void;
@@ -43,6 +48,7 @@ export function createQueueItem(file: File): QueueItem {
     addedAt: Date.now(),
     probe: { status: 'pending' },
     selectedTrackId: null,
+    job: createJobState(),
   };
 }
 
@@ -64,17 +70,30 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   setEngineState: (engine) => set({ engine }),
 
+  selectedItemId: null,
+
+  selectItem: (id) => set({ selectedItemId: id }),
+
+  updateJob: (id, update) =>
+    set((state) => ({
+      items: updateInQueue(state.items, id, (item) => ({ ...item, job: update(item.job) })),
+    })),
+
   addFiles: (files) => {
     const result = addFilesToQueue(get().items, files, createQueueItem);
     if (result.added.length > 0) set({ items: result.queue });
     return { added: result.added, duplicates: result.duplicates };
   },
 
-  removeItem: (id) => set((state) => ({ items: removeFromQueue(state.items, id) })),
+  removeItem: (id) =>
+    set((state) => ({
+      items: removeFromQueue(state.items, id),
+      selectedItemId: state.selectedItemId === id ? null : state.selectedItemId,
+    })),
 
   moveItem: (id, direction) => set((state) => ({ items: moveInQueue(state.items, id, direction) })),
 
-  clearQueue: () => set({ items: [] }),
+  clearQueue: () => set({ items: [], selectedItemId: null }),
 
   setProbeResult: (id, result) =>
     set((state) => ({
