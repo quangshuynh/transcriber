@@ -30,7 +30,7 @@ interface ActiveRun {
   activeBeforeMs: number;
   /** Pause was requested before the window runner existed (model still loading, file opening). */
   pauseRequested: boolean;
-  /** The gap being retried; it shrinks as its windows are transcribed. */
+  /** The gap being retried, as it now appears in the job; it shrinks as windows finish. */
   retrying: TranscriptGap | null;
 }
 
@@ -473,12 +473,17 @@ export class TranscriptionController {
     const active = this.active;
     if (!active || active.itemId !== itemId || active.token !== token) return;
     const activeMs = active.activeBeforeMs + (performance.now() - active.runStartedAt);
-    const retrying = active.retrying;
     const device = getEngineManager().device;
+    const current = findItem(itemId)?.job;
+    const shrunk =
+      active.retrying && current
+        ? shrinkGap(current.gaps, active.retrying, report.processedSec)
+        : null;
+    if (shrunk) active.retrying = shrunk.retrying;
     this.update(itemId, token, (job) => ({
       ...job,
       segments: insertSegments(job.segments, report.segments),
-      gaps: retrying ? shrinkGap(job.gaps, retrying, report.processedSec) : job.gaps,
+      gaps: shrunk ? shrunk.gaps : job.gaps,
       device: device ?? job.device,
       partial: null,
       note: null,
@@ -506,20 +511,24 @@ export class TranscriptionController {
 }
 
 /**
- * Moves the start of a gap being retried to where transcription has reached, removing it once
- * nothing is left. The gap is identified by its end and kind, since its start changes.
+ * Moves the start of the gap being retried to where transcription has reached, removing it once
+ * nothing is left. The gap is found by identity, not by its times: a window of it that fails
+ * again is reported as a new gap, often with the same times, and that one must stay. Returns the
+ * gaps and the retried gap as it now stands (null once nothing is left of it).
  */
 export function shrinkGap(
   gaps: readonly TranscriptGap[],
   retrying: TranscriptGap,
   reachedSec: number,
-): TranscriptGap[] {
-  return gaps.flatMap((gap) => {
-    const same =
-      gap.end === retrying.end && gap.kind === retrying.kind && gap.start >= retrying.start;
-    if (!same || reachedSec <= gap.start) return [gap];
-    return reachedSec >= gap.end - 0.05 ? [] : [{ ...gap, start: reachedSec }];
-  });
+): { gaps: TranscriptGap[]; retrying: TranscriptGap | null } {
+  if (!gaps.includes(retrying) || reachedSec <= retrying.start) {
+    return { gaps: [...gaps], retrying };
+  }
+  const rest = reachedSec >= retrying.end - 0.05 ? null : { ...retrying, start: reachedSec };
+  return {
+    gaps: gaps.flatMap((gap) => (gap !== retrying ? [gap] : rest ? [rest] : [])),
+    retrying: rest,
+  };
 }
 
 export const transcriptionController = new TranscriptionController();

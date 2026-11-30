@@ -356,6 +356,56 @@ describe('TranscriptionController', () => {
     expect(job('a').gaps).toMatchObject([{ start: 30, end: 60 }]);
   });
 
+  it('keeps a retried part that fails again recorded as missing', async () => {
+    const controller = new TranscriptionController();
+    const base = createJobState(RECORDING_SEC);
+    const failed = item('a');
+    failed.job = {
+      ...base,
+      status: 'incomplete',
+      gaps: [{ start: 30, end: 60, kind: 'failed', reason: 'model error' }],
+      progress: { ...base.progress, processedSec: 90, totalSec: 90 },
+    };
+    useAppStore.setState({ items: [failed] });
+    transcribeImpl = async () => {
+      throw Object.assign(new Error('bad output'), { code: 'malformed-result' });
+    };
+    controller.retryFailed('a');
+    await waitFor(() => !['queued', 'preparing', 'running'].includes(job('a').status));
+    // The failure is reported as a new gap with the same times; it must not be removed with
+    // the gap being retried, or the transcript would be called complete with audio missing.
+    expect(job('a').status).toBe('incomplete');
+    expect(job('a').gaps).toHaveLength(1);
+    expect(job('a').gaps).toMatchObject([{ start: 30, end: 60, kind: 'failed' }]);
+  });
+
+  it('keeps only the windows that fail again when a long part is retried', async () => {
+    const controller = new TranscriptionController();
+    const base = createJobState(RECORDING_SEC);
+    const failed = item('a');
+    failed.job = {
+      ...base,
+      status: 'incomplete',
+      gaps: [{ start: 0, end: 90, kind: 'failed', reason: 'model error' }],
+      progress: { ...base.progress, processedSec: 90, totalSec: 90 },
+    };
+    useAppStore.setState({ items: [failed] });
+    transcribeImpl = async (pcm, startSec) => {
+      if (startSec === 30)
+        throw Object.assign(new Error('bad output'), { code: 'malformed-result' });
+      return okEngine(pcm, startSec);
+    };
+    controller.retryFailed('a');
+    await waitFor(() => !['queued', 'preparing', 'running'].includes(job('a').status));
+    expect(job('a').status).toBe('incomplete');
+    expect(job('a').gaps).toHaveLength(1);
+    expect(job('a').gaps).toMatchObject([{ start: 30, end: 60, kind: 'failed' }]);
+    expect(job('a').segments.map((segment) => segment.text)).toEqual([
+      'window at 0',
+      'window at 60',
+    ]);
+  });
+
   it('does not call a job complete while parts from an earlier run are missing', async () => {
     const controller = new TranscriptionController();
     let paused = false;
