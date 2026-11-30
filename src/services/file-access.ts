@@ -28,8 +28,25 @@ export function pickFile(): Promise<File | null> {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = ACCEPT_ATTRIBUTE;
-    input.addEventListener('change', () => resolve(input.files?.[0] ?? null), { once: true });
-    input.addEventListener('cancel', () => resolve(null), { once: true });
+    // Some browsers only report the selection for inputs that are in the document.
+    input.hidden = true;
+    document.body.append(input);
+    let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (file: File | null) => {
+      clearTimeout(cancelTimer);
+      input.remove();
+      resolve(file);
+    };
+    input.addEventListener('change', () => finish(input.files?.[0] ?? null), { once: true });
+    // Firefox can report the dialog closing just before the selection arrives (it does under
+    // test automation), so a cancel only counts if no file follows within a moment.
+    input.addEventListener(
+      'cancel',
+      () => {
+        cancelTimer = setTimeout(() => finish(null), 1000);
+      },
+      { once: true },
+    );
     input.click();
   });
 }
