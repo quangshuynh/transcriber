@@ -15,7 +15,7 @@ import { useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
 import { effectiveModelId, getEngineManager } from './engine';
 import { ExtractionClient } from './extraction-client';
-import { holdJobLock } from './job-locks';
+import { claimJob } from './job-locks';
 import { persistence } from './persistence';
 
 /** What a queued job should do when it starts. */
@@ -242,9 +242,14 @@ export class TranscriptionController {
       },
     });
 
-    // Other tabs can see that this job is running and must not offer to recover it.
-    const releaseLock = holdJobLock(itemId);
     try {
+      // Only the tab that has the job open may write it (see job-locks).
+      if (!(await claimJob(itemId))) {
+        throw new Error(
+          'This transcription is open in another tab. Continue it there, or close that tab and try again.',
+        );
+      }
+      if (this.active?.token !== token) return;
       const device = await getEngineManager().ensure(modelId, settings.device, caps);
       if (this.active?.token !== token) return;
       const promptTokens = await getEngineManager().encodePrompt(settings.initialPrompt);
@@ -271,7 +276,6 @@ export class TranscriptionController {
         announce(`${sanitizeDisplayName(item.name)} failed: ${classified.message}`, 'assertive');
       }
     } finally {
-      releaseLock();
       active.extraction?.close();
       if (this.active?.itemId === itemId) this.active = null;
     }

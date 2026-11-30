@@ -23,8 +23,11 @@ import {
 import type { TranscriptSegment } from '../lib/transcript/types';
 import { createJobState, type JobState, type JobStatus } from '../state/job';
 import { useAppStore } from '../state/store';
-import { liveJobIds } from './job-locks';
+import { claimJob, releaseJob } from './job-locks';
 import type { QueueItem } from '../state/types';
+
+/** How long recovery waits for a page that is reloading to let go of its jobs. */
+const RELOAD_GRACE_MS = 1500;
 
 let dbPromise: Promise<Db | null> | null = null;
 
@@ -167,9 +170,17 @@ export const persistence = {
     if (db) await deleteJob(db, itemId).catch(() => undefined);
   },
 
-  async clear(): Promise<void> {
+  /** Deletes every stored job except those in `keep` (jobs open in a tab). */
+  async clear(keep: ReadonlySet<string> = new Set()): Promise<void> {
     const db = await getDb();
-    if (db) await clearHistory(db).catch(() => undefined);
+    if (!db) return;
+    if (keep.size === 0) {
+      await clearHistory(db).catch(() => undefined);
+      return;
+    }
+    for (const record of await loadJobs(db).catch(() => [])) {
+      if (!keep.has(record.id)) await deleteJob(db, record.id).catch(() => undefined);
+    }
   },
 
   async history(): Promise<JobRecord[]> {
@@ -184,26 +195,37 @@ export const persistence = {
 
   /**
    * Finds jobs that were running when the page closed and turns them into queue items that can
-   * be resumed once the original file is selected again.
+   * be resumed once the original file is selected again. Jobs another tab has open stay there.
    */
   async recover(): Promise<QueueItem[]> {
     if (!enabled()) return [];
     const db = await getDb();
     if (!db) return [];
+    const claimed = new Set<string>();
     try {
-      const live = await liveJobIds();
-      const interrupted = await markInterruptedJobs(db, live);
+      const candidates = (await loadJobs(db)).filter((record) =>
+        ['queued', 'running', 'interrupted', 'paused'].includes(record.status),
+      );
+      const results = await Promise.all(
+        candidates.map((record) => claimJob(record.id, RELOAD_GRACE_MS)),
+      );
+      const elsewhere = new Set<string>();
+      candidates.forEach((record, index) => (results[index] ? claimed : elsewhere).add(record.id));
+      const interrupted = new Set(
+        (await markInterruptedJobs(db, elsewhere)).map((record) => record.id),
+      );
       const unfinished = (await loadJobs(db)).filter(
-        (record) => !live.has(record.id) && ['interrupted', 'paused'].includes(record.status),
+        (record) => claimed.has(record.id) && ['interrupted', 'paused'].includes(record.status),
       );
       const recovered: QueueItem[] = [];
       for (const record of unfinished) {
         const segments = await loadSegments(db, record.id);
         const edits = await loadEdits(db, record.id);
-        recovered.push(recordToItem(record, segments, interrupted.includes(record), edits));
+        recovered.push(recordToItem(record, segments, interrupted.has(record.id), edits));
       }
       return recovered;
     } catch {
+      for (const id of claimed) releaseJob(id);
       return [];
     }
   },

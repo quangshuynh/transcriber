@@ -124,13 +124,13 @@ export async function loadEdits(db: Db, jobId: string): Promise<Record<string, s
  */
 export async function markInterruptedJobs(
   db: Db,
-  live: ReadonlySet<string> = new Set(),
+  openElsewhere: ReadonlySet<string> = new Set(),
 ): Promise<JobRecord[]> {
   const interrupted: JobRecord[] = [];
   const tx = db.transaction('jobs', 'readwrite');
   for (const record of await tx.store.getAll()) {
-    // Jobs running in another tab are live, not interrupted.
-    if (live.has(record.id)) continue;
+    // Jobs open in another tab may still be running there.
+    if (openElsewhere.has(record.id)) continue;
     if (record.status === 'running' || record.status === 'queued') {
       const updated: JobRecord = { ...record, status: 'interrupted' };
       await tx.store.put(updated);

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createLocks } from '../../tests/helpers/locks';
 import type { EngineWindowResult } from '../engine/whisper-engine';
 import type { ReadResult } from '../lib/audio/extraction';
 import type { Capabilities } from '../lib/gpu/capabilities';
@@ -354,6 +355,26 @@ describe('TranscriptionController', () => {
     controller.cancel('a');
     expect(job('a').status).toBe('cancelled');
     expect(job('a').gaps).toMatchObject([{ start: 30, end: 60 }]);
+  });
+
+  it('does not run a job that another tab has open', async () => {
+    const shared = createLocks();
+    vi.stubGlobal('navigator', { locks: shared.locks });
+    const release = shared.holdElsewhere('transcriber-job-elsewhere');
+    // Ids no other test has used: this tab keeps the jobs it has claimed.
+    useAppStore.setState({ items: [item('elsewhere'), item('free')] });
+    try {
+      const controller = new TranscriptionController();
+      controller.start();
+      await waitFor(() => job('free').status === 'completed');
+      expect(job('elsewhere').status).toBe('failed');
+      expect(job('elsewhere').error).toMatch(/open in another tab/);
+      // Only the other file was transcribed.
+      expect(engine.transcribe).toHaveBeenCalledTimes(3);
+    } finally {
+      release();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps a retried part that fails again recorded as missing', async () => {

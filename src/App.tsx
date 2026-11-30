@@ -39,6 +39,7 @@ import { ACTIVE_STATUSES } from './state/job';
 import { isItemReady } from './state/selectors';
 import { useAppStore } from './state/store';
 import { transcriptionController } from './services/transcription-controller';
+import { claimJob, syncJobClaims } from './services/job-locks';
 import { persistence, recordToItem } from './services/persistence';
 import { ensureFile } from './services/recovery';
 import { pickFilesWithHandles, supportsFileHandles } from './services/file-access';
@@ -77,6 +78,12 @@ export function App() {
   const attachFile = useAppStore((state) => state.attachFile);
   const persistenceError = useAppStore((state) => state.persistenceError);
   const recoverable = items.filter((item) => item.recovered && item.job.status === 'paused');
+
+  // The jobs in this tab's list belong to it, so other tabs leave them alone (see job-locks).
+  const itemIds = items.map((item) => item.id).join('\n');
+  useEffect(() => {
+    syncJobClaims(itemIds === '' ? [] : itemIds.split('\n'));
+  }, [itemIds]);
 
   useEffect(() => {
     let active = true;
@@ -403,8 +410,14 @@ export function App() {
           rememberFileAccess={settings.rememberFileAccess}
           persistenceError={persistenceError}
           onChange={updateSettings}
-          refreshKey={items.map((item) => item.job.status).join()}
+          openHere={new Set(items.map((item) => item.id))}
+          refreshKey={`${settingsOpen}:${items.map((item) => item.job.status).join()}`}
           onOpen={async (record) => {
+            // A job open in another tab stays there: two tabs writing it would corrupt it.
+            if (!(await claimJob(record.id))) {
+              announce('This transcription is open in another tab.', 'assertive');
+              return;
+            }
             const segments = await persistence.segments(record.id);
             const edits = await persistence.edits(record.id);
             restoreItems([recordToItem(record, segments, false, edits)]);

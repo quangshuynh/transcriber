@@ -188,6 +188,38 @@ test('recovers an unfinished transcription after the page is reloaded', async ({
   await expect(queueRows(page)).toHaveCount(1);
 });
 
+test('leaves a transcription that is open in another tab alone', async ({ page, context }) => {
+  await page.goto('./');
+  await page.locator('#file-input').setInputFiles(longRecording());
+  await transcribe(page);
+  await expect(page.getByTestId('transcript').locator('textarea').first()).toBeVisible({
+    timeout: 120_000,
+  });
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const status = await waitForStatus(page, ['paused', 'completed'], 60_000);
+  test.skip(status === 'completed', 'The recording finished before the pause took effect.');
+
+  // A second tab does not take over the paused job, open it, or delete it.
+  const other = await context.newPage();
+  await other.goto('./');
+  await other.getByRole('button', { name: 'Settings' }).click();
+  const row = other
+    .getByTestId('history-list')
+    .getByRole('listitem')
+    .filter({ hasText: 'speech-90s.wav' });
+  await expect(row).toContainText('Open in another tab');
+  await expect(row.getByRole('button', { name: 'Open' })).toBeDisabled();
+  await expect(row.getByRole('button', { name: 'Delete' })).toBeDisabled();
+  // Recovery waits briefly for a reloading page to let go, then leaves the job alone.
+  await other.waitForTimeout(2500);
+  await expect(other.getByTestId('recovery')).toHaveCount(0);
+  await other.close();
+
+  // The first tab still owns the job and finishes it.
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await waitForStatus(page, ['completed']);
+});
+
 /**
  * The long recording speaks the same sentence six times, every 15 seconds. After a pause or a
  * reload the job must reach the end without repeating anything: never more than six openings,
