@@ -3,9 +3,11 @@ import type { DamagedRange, ReadResult } from '../audio/extraction';
 import {
   activityProfile,
   audibleSeconds,
+  frameLevels,
   isSilentSegment,
   leadingFragment,
   nextSoundAfter,
+  pauseNear,
 } from '../audio/silence';
 import { classifyInferenceError } from '../gpu/errors';
 import { formatTimestamp } from '../format/time';
@@ -25,6 +27,8 @@ const TAIL_FRAGMENT_SEC = 0.8;
 const TAIL_SILENCE_SEC = 1;
 /** Pause after the last transcribed segment before sound counts as speech the model skipped. */
 const UNHEARD_GAP_SEC = 0.8;
+/** Full windows end at the latest pause within their last this-many seconds. */
+const PAUSE_SEARCH_SEC = 10;
 const MAX_CONTEXT_TOKENS = 223;
 
 export interface ExtractionLike {
@@ -258,16 +262,31 @@ export class WindowRunner {
           continue;
         }
 
-        const result = await this.transcribeWithRetries(read.pcm, isLast, windowStartSec);
+        // A sentence cut in half at the end of a window is often dropped by the model, which
+        // closes its last segment at the edge. Full windows therefore end at the latest pause in
+        // their final seconds, so every sentence the model sees is complete.
+        let pcm = read.pcm;
+        if (!isLast && read.pcm.length >= WINDOW_SAMPLES) {
+          const windowSec = read.pcm.length / SAMPLE_RATE;
+          const cutSec = pauseNear(
+            frameLevels(read.pcm),
+            windowSec - PAUSE_SEARCH_SEC,
+            windowSec - SILENCE_MARGIN_SEC,
+          );
+          if (cutSec !== null) pcm = read.pcm.subarray(0, Math.round(cutSec * SAMPLE_RATE));
+        }
+        const modelEndSec = (seek + pcm.length) / SAMPLE_RATE;
+
+        const result = await this.transcribeWithRetries(pcm, isLast, windowStartSec);
         windows += 1;
         if (result === null) {
           // Recorded as a failed range; move past it so the rest of the file is still processed.
           this.previousComplete = false;
-          seek += read.pcm.length;
+          seek += pcm.length;
           await this.callbacks.onWindow({
             segments: [],
             windowStartSec,
-            windowEndSec,
+            windowEndSec: modelEndSec,
             processedSec: roundTime(seek / SAMPLE_RATE),
             skippedSilence: false,
             noSpeech: false,
@@ -299,7 +318,7 @@ export class WindowRunner {
         const absolute = toAbsoluteSegments(
           audible,
           windowStartSec,
-          windowEndSec,
+          modelEndSec,
           previousEnd,
           () => createId('seg'),
           result.language,
@@ -331,11 +350,11 @@ export class WindowRunner {
           }
         }
         const advance = Math.max(1, Math.round(advanceSec * SAMPLE_RATE));
-        seek += Math.min(advance, read.pcm.length);
+        seek += Math.min(advance, pcm.length);
         await this.callbacks.onWindow({
           segments,
           windowStartSec,
-          windowEndSec,
+          windowEndSec: modelEndSec,
           processedSec: roundTime(seek / SAMPLE_RATE),
           skippedSilence: false,
           noSpeech: result.noSpeech,

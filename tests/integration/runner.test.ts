@@ -75,6 +75,42 @@ describe('WindowRunner with real audio extraction', () => {
     expect(engine.calls[1]?.windowStartSec).toBeCloseTo(14.6, 1);
   });
 
+  it('ends windows at a pause so a sentence is never cut at the window edge', async () => {
+    // Sentences at 2-9, 9.5-16.5, 17-22 and 22.5-35 s with short pauses between them. A fixed
+    // 30 s window would cut the last one, and this model drops a cut sentence.
+    const mono = toneSchedule(
+      [
+        [2, false],
+        [7, true],
+        [0.5, false],
+        [7, true],
+        [0.5, false],
+        [5, true],
+        [0.5, false],
+        [12.5, true],
+        [5, false],
+      ],
+      16000,
+    );
+    const extraction = await openRealExtraction(makeWavBlob([mono], 16000));
+    const engine = fakeEngine(extraction.lastStart, { dropCutSentence: true });
+    const reports: WindowReport[] = [];
+    const runner = new WindowRunner(
+      extraction,
+      engine,
+      { ...BASE_CONFIG, durationSec: 40 },
+      { onWindow: (report) => void reports.push(report) },
+    );
+    await runner.run();
+    extraction.close();
+    const starts = reports.flatMap((report) => report.segments).map((segment) => segment.start);
+    // Every sentence is there, including the long one that crosses the 30-second mark.
+    expect(starts).toHaveLength(5);
+    [2, 9.5, 17, 22.5, 32.5].forEach((expected, index) => {
+      expect(starts[index]).toBeCloseTo(expected, 0);
+    });
+  });
+
   it('keeps every repetition of an identical sentence', async () => {
     // The same words three times (6 s each, 4 s apart). The model stretches end times into the
     // pauses and stops after the first sentence of each window.

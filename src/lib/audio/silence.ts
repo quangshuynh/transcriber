@@ -56,6 +56,58 @@ export function activityProfile(pcm: Float32Array, options: SilenceOptions = {})
   return profile;
 }
 
+/** Level of each 20 ms frame in dBFS (digital silence is reported as -100 dB). */
+export function frameLevels(pcm: Float32Array, sampleRate = 16000): Float32Array {
+  const frameSize = Math.max(1, Math.round(sampleRate * FRAME_SEC));
+  const frames = Math.ceil(pcm.length / frameSize);
+  const levels = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    const from = f * frameSize;
+    const to = Math.min(pcm.length, from + frameSize);
+    let squares = 0;
+    for (let i = from; i < to; i++) {
+      const value = pcm[i] as number;
+      squares += value * value;
+    }
+    levels[f] = Math.max(-100, toDb(Math.sqrt(squares / (to - from))));
+  }
+  return levels;
+}
+
+/**
+ * The middle of the latest pause of at least `minPauseSec` between `fromSec` and `toSec`, or
+ * null. A pause is a run of frames near the quietest level of the audio, judged relative to its
+ * own noise floor so background noise does not hide pauses. Audio without a clear difference
+ * between quiet and loud parts (steady noise or music) has no pauses.
+ */
+export function pauseNear(
+  levels: Float32Array,
+  fromSec: number,
+  toSec: number,
+  minPauseSec = 0.24,
+): number | null {
+  if (levels.length === 0) return null;
+  const sorted = Float32Array.from(levels).sort();
+  // The quietest 2% (0.6 s of a 30 s window) is the noise floor; pauses can be that rare.
+  const floor = sorted[Math.floor((sorted.length - 1) * 0.02)] as number;
+  const loud = sorted[Math.floor((sorted.length - 1) * 0.9)] as number;
+  if (loud - floor < 20) return null;
+  const quiet = floor + Math.min(10, (loud - floor) / 3);
+  const minFrames = Math.ceil(minPauseSec / FRAME_SEC);
+  const first = Math.max(0, Math.floor(fromSec / FRAME_SEC));
+  let runEnd = -1;
+  for (let f = Math.min(levels.length, Math.floor(toSec / FRAME_SEC)) - 1; f >= first - 1; f--) {
+    const isQuiet = f >= first && (levels[f] as number) <= quiet;
+    if (isQuiet) {
+      if (runEnd < 0) runEnd = f;
+      continue;
+    }
+    if (runEnd >= 0 && runEnd - f >= minFrames) return ((f + 1 + runEnd + 1) / 2) * FRAME_SEC;
+    runEnd = -1;
+  }
+  return null;
+}
+
 /** Seconds of audible audio between two offsets (seconds from the start of the profile). */
 export function audibleSeconds(profile: Uint8Array, fromSec: number, toSec: number): number {
   const first = Math.max(0, Math.floor(fromSec / FRAME_SEC));

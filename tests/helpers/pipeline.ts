@@ -55,6 +55,12 @@ export function fakeEngine(
     text?: string;
     /** Extend each end time into the following pause, as Whisper often does. */
     stretchEndSec?: number;
+    /**
+     * Drop a sentence cut off by the end of the window and stretch the previous segment to the
+     * edge, as small Whisper models sometimes do: the timestamps cover the whole window, but the
+     * cut sentence's words are missing, so nothing in the timing reveals the loss.
+     */
+    dropCutSentence?: boolean;
   } = {},
 ): EngineLike & { calls: FakeCall[] } {
   const calls: FakeCall[] = [];
@@ -97,6 +103,12 @@ export function fakeEngine(
       let complete = true;
       for (const [start, end] of pieces) {
         const reachesEdge = end >= windowSec - 0.05 && !windowOptions.isLast;
+        if (reachesEdge && options.dropCutSentence) {
+          // The words are lost and the previous segment is stretched over them to the edge.
+          const previous = segments[segments.length - 1];
+          if (previous) previous.end = windowSec;
+          break;
+        }
         if ((cut !== undefined && end > cut && !windowOptions.isLast) || reachesEdge) {
           advanceSec = Math.max(start, 0.5);
           complete = false;

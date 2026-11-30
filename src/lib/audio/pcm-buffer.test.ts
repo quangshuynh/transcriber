@@ -8,6 +8,8 @@ import {
   isSilentSegment,
   leadingFragment,
   toDb,
+  frameLevels,
+  pauseNear,
 } from './silence';
 
 const ramp = (from: number, count: number) =>
@@ -196,5 +198,63 @@ describe('leadingFragment', () => {
         ]),
       )?.nextSoundSec,
     ).toBeNull();
+  });
+});
+
+describe('pauseNear', () => {
+  const RATE = 16000;
+  // Builds audio from (seconds, level) parts: a 300 Hz tone at the given amplitude, 0 for silence.
+  function audio(parts: [number, number][], noise = 0): Float32Array {
+    const total = parts.reduce((sum, [seconds]) => sum + Math.round(seconds * RATE), 0);
+    const out = new Float32Array(total);
+    let offset = 0;
+    let seed = 1;
+    for (const [seconds, amplitude] of parts) {
+      for (let i = 0; i < Math.round(seconds * RATE); i++) {
+        seed = (seed * 16807) % 2147483647;
+        const hiss = noise * ((seed / 2147483647) * 2 - 1);
+        out[offset + i] = amplitude * Math.sin((2 * Math.PI * 300 * i) / RATE) + hiss;
+      }
+      offset += Math.round(seconds * RATE);
+    }
+    return out;
+  }
+
+  it('finds the middle of the latest pause in the search range', () => {
+    const pcm = audio([
+      [20, 0.3],
+      [0.5, 0],
+      [5, 0.3],
+      [0.4, 0],
+      [4.1, 0.3],
+    ]);
+    // Pauses at 20.0-20.5 s and 25.5-25.9 s; the later one wins.
+    expect(pauseNear(frameLevels(pcm), 20, 29.6)).toBeCloseTo(25.7, 1);
+    expect(pauseNear(frameLevels(pcm), 15, 25)).toBeCloseTo(20.25, 1);
+  });
+
+  it('ignores gaps shorter than a pause', () => {
+    const pcm = audio([
+      [20, 0.3],
+      [0.1, 0],
+      [9.9, 0.3],
+    ]);
+    expect(pauseNear(frameLevels(pcm), 15, 29.6)).toBeNull();
+  });
+
+  it('finds pauses above a steady background noise', () => {
+    const pcm = audio(
+      [
+        [20, 0.3],
+        [0.6, 0],
+        [9.4, 0.3],
+      ],
+      0.003,
+    );
+    expect(pauseNear(frameLevels(pcm), 15, 29.6)).toBeCloseTo(20.3, 1);
+  });
+
+  it('finds no pause in audio without quiet moments', () => {
+    expect(pauseNear(frameLevels(audio([[30, 0.3]], 0.01)), 15, 29.6)).toBeNull();
   });
 });
