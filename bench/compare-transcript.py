@@ -75,7 +75,8 @@ def main(script_path, transcript_path):
 
     print(json.dumps({
         "segments": len(segments),
-        "spokenWords": len(spoken),
+        # Estimated from where the transcript ends, so it matches the transcript length closely.
+        "scriptWordsCompared": len(spoken),
         "transcribedWords": len(hypothesis),
         "wordErrorRate": round(errors / len(spoken), 4),
         "longestMissingRunWords": longest_missing,
