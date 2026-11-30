@@ -17,6 +17,7 @@ import {
   compressionRatio,
   findTrailingRepetition,
   isNoSpeech,
+  bestAttempt,
   needsFallback,
   trimRepetition,
 } from '../lib/whisper/quality';
@@ -437,6 +438,7 @@ export class WhisperEngine {
     const temperatures = options.temperatures?.length ? options.temperatures : DEFAULT_TEMPERATURES;
     const wordTimestamps = Boolean(options.wordTimestamps && this.supportsWordTimestamps);
     let attempt: DecodeAttempt | null = null;
+    const tried: DecodeAttempt[] = [];
     let attempts = 0;
     let generatedTokens = 0;
     let noSpeech = false;
@@ -459,6 +461,7 @@ export class WhisperEngine {
         options.onPartial,
       );
       attempts += 1;
+      tried.push(attempt);
       generatedTokens += attempt.generated.length;
       this.throwIfInterrupted();
       const quality = {
@@ -472,7 +475,8 @@ export class WhisperEngine {
       }
       if (!needsFallback(quality)) break;
     }
-    const final = attempt as DecodeAttempt;
+    let final = attempt as DecodeAttempt;
+    if (!noSpeech && needsFallback(final) && tried.length > 1) final = bestAttempt(tried);
     const windowSec = pcm.length / SAMPLE_RATE;
 
     if (noSpeech) {

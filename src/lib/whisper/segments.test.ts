@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bestAttempt,
   compressionRatio,
   findTrailingRepetition,
   isNoSpeech,
@@ -93,6 +94,16 @@ describe('segmentWindow', () => {
 });
 
 describe('quality checks', () => {
+  it('keeps the most confident attempt when every temperature fails', () => {
+    const greedy = { temperature: 0, compressionRatio: 2.5, avgLogprob: -0.15 };
+    const sampled = { temperature: 0.6, compressionRatio: 2.45, avgLogprob: -0.6 };
+    // Repeated speech is "repetitive" at every temperature: the greedy decode is best.
+    expect(bestAttempt([greedy, sampled])).toBe(greedy);
+    // An attempt that is not repetitive wins over more confident repetitive ones.
+    const varied = { temperature: 0.4, compressionRatio: 1.8, avgLogprob: -1.2 };
+    expect(bestAttempt([greedy, varied, sampled])).toBe(varied);
+  });
+
   it('measures compression ratio like zlib', async () => {
     const normal = 'And so my fellow Americans, ask not what your country can do for you.';
     const looped = 'Thank you. '.repeat(40);

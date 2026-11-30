@@ -103,6 +103,23 @@ export function needsFallback(quality: WindowQuality): boolean {
   );
 }
 
+/**
+ * Chooses the result to keep when every temperature failed the quality checks: the most confident
+ * attempt (highest average log-probability), preferring those that are not repetitive. Keeping
+ * the last, most random attempt instead, as the reference implementation does, usually returns
+ * the least accurate text; genuinely repeated speech fails the repetition check at every
+ * temperature, and its greedy decode is the best of them.
+ */
+export function bestAttempt<T extends { compressionRatio: number; avgLogprob: number }>(
+  attempts: readonly T[],
+): T {
+  const varied = attempts.filter(
+    (attempt) => attempt.compressionRatio <= COMPRESSION_RATIO_THRESHOLD,
+  );
+  const pool = varied.length > 0 ? varied : attempts;
+  return pool.reduce((best, attempt) => (attempt.avgLogprob > best.avgLogprob ? attempt : best));
+}
+
 /** True when the model indicates there is no speech in the window and is not confident otherwise. */
 export function isNoSpeech(quality: WindowQuality): boolean {
   return (
