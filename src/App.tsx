@@ -67,6 +67,7 @@ export function App() {
           <p className="intro__subtitle">
             Transcribe video and audio files directly on your device.
           </p>
+          <PrivacyNote onShowDetails={() => setPrivacyOpen(true)} />
         </section>
 
         <DropZone onFiles={handleFiles} dragging={dragging} compact={items.length > 0} />
@@ -83,8 +84,6 @@ export function App() {
           }}
           onSelectTrack={selectTrack}
         />
-
-        <PrivacyNote onShowDetails={() => setPrivacyOpen(true)} />
       </main>
       <Footer onShowPrivacy={() => setPrivacyOpen(true)} />
 

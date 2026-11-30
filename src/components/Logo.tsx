@@ -10,16 +10,16 @@ export function Logo({ size = 24 }: { size?: number }) {
       focusable="false"
       className="logo-mark"
     >
-      <rect width="32" height="32" rx="7" fill="var(--color-primary)" />
+      <rect width="32" height="32" rx="7" fill="var(--color-inverse)" />
       <path
         d="M7 11.5v9M10.5 8.5v15M14 12.5v7"
-        stroke="var(--color-on-primary)"
+        stroke="var(--color-on-inverse)"
         strokeWidth="2.2"
         strokeLinecap="round"
       />
       <path
         d="M18.5 11h6.5M18.5 16h6.5M18.5 21h4"
-        stroke="var(--color-on-primary)"
+        stroke="var(--color-on-inverse)"
         strokeOpacity="0.6"
         strokeWidth="2.2"
         strokeLinecap="round"

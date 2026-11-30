@@ -9,12 +9,10 @@ export function PrivacyNote({ onShowDetails }: PrivacyNoteProps) {
   return (
     <p className="privacy-note">
       <ShieldCheck size={16} aria-hidden="true" />
-      <span>
-        Your files stay on this device. Transcription runs in your browser.{' '}
-        <button type="button" className="link-button" onClick={onShowDetails}>
-          How it works
-        </button>
-      </span>
+      <span>Runs entirely on this device. Nothing is uploaded.</span>
+      <button type="button" className="link-button" onClick={onShowDetails}>
+        How it works
+      </button>
     </p>
   );
 }

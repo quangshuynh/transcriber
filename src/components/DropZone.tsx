@@ -52,7 +52,7 @@ export function DropZone({ onFiles, dragging, compact, disabled = false }: DropZ
         </>
       ) : (
         <>
-          <Upload className="dropzone__icon" size={28} aria-hidden="true" />
+          <Upload className="dropzone__icon" size={24} aria-hidden="true" />
           <div className="dropzone__text">
             <p className="dropzone__title">
               {dragging ? 'Drop to add files' : 'Drop video or audio files here'}
@@ -64,7 +64,7 @@ export function DropZone({ onFiles, dragging, compact, disabled = false }: DropZ
           </div>
           <button
             type="button"
-            className="button button--primary"
+            className="button button--ghost"
             onClick={openPicker}
             disabled={disabled}
           >

@@ -27,7 +27,7 @@ const KIND_ICONS = { video: FileVideoCamera, audio: FileMusic, unknown: FileIcon
 export function QueueList({ items, onRemove, onClear, onSelectTrack }: QueueListProps) {
   if (items.length === 0) return null;
   return (
-    <section className="queue" aria-labelledby="queue-title">
+    <section className="panel queue" aria-labelledby="queue-title">
       <div className="section-heading">
         <h2 id="queue-title" className="section-heading__title">
           Files
