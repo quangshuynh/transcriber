@@ -23,6 +23,25 @@ test.describe('production build', () => {
     for (const url of local) expect(new URL(url).pathname).toMatch(/^\/transcriber\//);
   });
 
+  test('restricts what the page may load and contact', async ({ page, request }) => {
+    await page.goto('./');
+    const policy = await page
+      .locator('meta[http-equiv="Content-Security-Policy"]')
+      .getAttribute('content');
+    expect(policy).toContain("default-src 'self'");
+    expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval'");
+    expect(policy).toContain("connect-src 'self' https://huggingface.co");
+    expect(policy).toContain("object-src 'none'");
+    // The third-party notices ship with the site and the footer links to them.
+    const notices = await request.get('third-party-notices.txt');
+    expect(notices.ok()).toBe(true);
+    expect(await notices.text()).toContain('mediabunny');
+    await expect(page.getByRole('link', { name: 'Third-party notices' })).toHaveAttribute(
+      'href',
+      '/transcriber/third-party-notices.txt',
+    );
+  });
+
   test('has no detectable accessibility violations', async ({ page }) => {
     await page.goto('./');
     await addFiles(page, 'speech.mp3', 'not-media.mp4');
