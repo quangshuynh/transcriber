@@ -30,6 +30,11 @@ export default defineConfig([
     },
   },
   {
+    // Smoke tests, benchmarks, and scripts report measurements on the console.
+    files: ['tests/**/*.{ts,tsx}', 'e2e/**/*.ts', 'bench/**/*.ts', 'scripts/**/*.{js,mjs}'],
+    rules: { 'no-console': 'off' },
+  },
+  {
     files: ['**/*.{js,mjs}'],
     ignores: ['public/**'],
     extends: [js.configs.recommended],
