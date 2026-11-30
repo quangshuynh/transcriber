@@ -87,7 +87,11 @@ export async function routeNetwork(
   const blocked: string[] = [];
   const served: string[] = [];
   await context.route(
-    (url) => url.hostname !== 'localhost' && url.hostname !== '127.0.0.1',
+    // blob: and data: URLs stay inside the browser; only network requests are checked.
+    (url) =>
+      (url.protocol === 'http:' || url.protocol === 'https:') &&
+      url.hostname !== 'localhost' &&
+      url.hostname !== '127.0.0.1',
     async (route) => {
       const url = new URL(route.request().url());
       const match =
