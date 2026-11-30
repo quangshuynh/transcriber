@@ -81,17 +81,22 @@ test.describe('adding files', () => {
 
   test('accepts files dropped anywhere on the page', async ({ page }) => {
     await page.goto('./');
-    await page.evaluate(async (base64) => {
+    const drop = (base64: string) => {
       const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
       const transfer = new DataTransfer();
-      transfer.items.add(new File([bytes], 'dropped.mp3', { type: 'audio/mpeg' }));
+      transfer.items.add(new File([bytes], 'dropped.mp3', { type: 'audio/mpeg', lastModified: 1 }));
       for (const type of ['dragenter', 'dragover', 'drop']) {
         document.body.dispatchEvent(
           new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }),
         );
       }
-    }, fixtureBytes('speech.mp3'));
-    await expect(queueRows(page)).toHaveCount(1);
+    };
+    // The page starts listening for drops a moment after it loads, so the file is dropped until
+    // it arrives (dropping the same file again is ignored).
+    await expect(async () => {
+      await page.evaluate(drop, fixtureBytes('speech.mp3'));
+      await expect(queueRows(page)).toHaveCount(1, { timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
     await expect(queueRows(page).first()).toContainText('dropped.mp3');
   });
 
