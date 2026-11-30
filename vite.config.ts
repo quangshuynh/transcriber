@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 /**
  * The production site is served from https://quangshuynh.github.io/transcriber/,
@@ -8,9 +9,27 @@ import { defineConfig } from 'vite';
  */
 const base = process.env.TRANSCRIBER_BASE ?? '/transcriber/';
 
+/**
+ * Ships the third-party notices with the site itself (as plain text, which browsers display), so
+ * the license texts travel with every copy of the bundled code.
+ */
+function thirdPartyNotices(): Plugin {
+  return {
+    name: 'third-party-notices',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'third-party-notices.txt',
+        source: readFileSync(new URL('./THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8'),
+      });
+    },
+  };
+}
+
 export default defineConfig({
   base,
-  plugins: [react()],
+  plugins: [react(), thirdPartyNotices()],
   build: {
     target: 'es2022',
     sourcemap: false,

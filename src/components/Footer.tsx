@@ -24,13 +24,8 @@ export function Footer({ onShowPrivacy }: FooterProps) {
             </a>
           </li>
           <li>
-            <a
-              href={`${REPOSITORY_URL}/blob/main/THIRD_PARTY_NOTICES.md`}
-              target="_blank"
-              rel="noreferrer noopener"
-            >
-              Third-party notices
-            </a>
+            {/* Served with the site, so it always matches the deployed code. */}
+            <a href={`${import.meta.env.BASE_URL}third-party-notices.txt`}>Third-party notices</a>
           </li>
         </ul>
       </div>
