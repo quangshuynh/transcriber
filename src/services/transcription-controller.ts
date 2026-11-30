@@ -26,6 +26,8 @@ interface ActiveRun {
   extraction: ExtractionClient | null;
   runStartedAt: number;
   activeBeforeMs: number;
+  /** Pause was requested before the window runner existed (model still loading, file opening). */
+  pauseRequested: boolean;
 }
 
 const EVENT_FOR_OUTCOME: Record<RunOutcome['status'], JobEvent> = {
@@ -75,8 +77,10 @@ export class TranscriptionController {
   }
 
   pause(itemId: string): void {
-    if (this.active?.itemId !== itemId || !this.active.runner) return;
-    this.active.runner.pause();
+    if (this.active?.itemId !== itemId) return;
+    // The runner may not exist yet; it picks up the request as soon as it is created.
+    this.active.pauseRequested = true;
+    this.active.runner?.pause();
     this.dispatch(itemId, 'request-pause');
   }
 
@@ -205,6 +209,7 @@ export class TranscriptionController {
       extraction: null,
       runStartedAt: performance.now(),
       activeBeforeMs: item.job.progress.activeMs,
+      pauseRequested: false,
     };
     this.active = active;
     const settings = store.settings;
@@ -348,6 +353,7 @@ export class TranscriptionController {
       durationSec: totalSec,
     });
     this.active.runner = runner;
+    if (this.active.pauseRequested) runner.pause();
     const outcome = await runner.run();
     this.finishRun(itemId, token, outcome, item);
   }
@@ -373,6 +379,7 @@ export class TranscriptionController {
         durationSec: null,
       });
       this.active.runner = runner;
+      if (this.active.pauseRequested) runner.pause();
       const outcome = await runner.run();
       extraction.close();
       this.active.extraction = null;

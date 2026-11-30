@@ -225,6 +225,35 @@ describe('TranscriptionController', () => {
     ]);
   });
 
+  it('honours a pause requested before the first window starts', async () => {
+    const controller = new TranscriptionController();
+    // Hold the file open step, the moment the job already shows as running but has no runner.
+    let openFile: () => void = () => {};
+    const opened = new Promise<void>((resolve) => {
+      openFile = resolve;
+    });
+    const open = vi.mocked(ExtractionClient.open);
+    const openNormally = open.getMockImplementation()!;
+    open.mockImplementationOnce(async (...args) => {
+      await opened;
+      return openNormally(...args);
+    });
+    useAppStore.setState({ items: [item('a')] });
+    controller.start();
+    await waitFor(() => job('a').status === 'running');
+    controller.pause('a');
+    expect(job('a').status).toBe('pausing');
+
+    openFile();
+    await waitFor(() => job('a').status === 'paused');
+    expect(engine.transcribe).not.toHaveBeenCalled();
+    expect(job('a').progress.processedSec).toBe(0);
+
+    controller.resume('a');
+    await waitFor(() => job('a').status === 'completed');
+    expect(job('a').segments).toHaveLength(3);
+  });
+
   it('cancels immediately, releases the worker, and ignores a late result', async () => {
     const controller = new TranscriptionController();
     let release: () => void = () => {};
