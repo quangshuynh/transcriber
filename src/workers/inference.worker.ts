@@ -1,3 +1,4 @@
+import { env } from '@huggingface/transformers';
 import { configureRuntime } from '../engine/runtime';
 import { WhisperEngine, type EngineDevice } from '../engine/whisper-engine';
 import type { DtypeConfig } from '../lib/models/registry';
@@ -34,8 +35,28 @@ function parseLoad(payload: unknown): LoadPayload {
 let engine: WhisperEngine | null = null;
 let engineKey = '';
 let busy = false;
+let watchedDevice: unknown = null;
 
-serveWorker(self as unknown as WorkerScopeLike, {
+/**
+ * Listens for loss of the GPU device ONNX Runtime created (driver reset, GPU removed, or the
+ * browser reclaiming memory) so the main thread can switch to the CPU instead of hanging.
+ */
+async function watchGpuDevice(onLost: (reason: string) => void): Promise<void> {
+  const flags = (env.backends.onnx as { webgpu?: { device?: Promise<unknown> } }).webgpu;
+  if (!flags) return;
+  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000));
+  const device = (await Promise.race([flags.device?.catch(() => null) ?? null, timeout])) as {
+    lost?: Promise<{ reason?: string; message?: string }>;
+  } | null;
+  if (!device?.lost || device === watchedDevice) return;
+  watchedDevice = device;
+  void device.lost.then((info) => {
+    if (info?.reason === 'destroyed') return; // Released on purpose when unloading.
+    onLost(info?.message || info?.reason || 'unknown');
+  });
+}
+
+const server = serveWorker(self as unknown as WorkerScopeLike, {
   load: async (payload, context) => {
     const request = parseLoad(payload);
     const key = `${request.repo}@${request.revision}:${request.device}:${JSON.stringify(request.dtype)}`;
@@ -71,6 +92,11 @@ serveWorker(self as unknown as WorkerScopeLike, {
     }
     engine = loaded;
     engineKey = key;
+    if (request.device === 'webgpu') {
+      void watchGpuDevice((reason) => {
+        server.broadcast('gpu-device-lost', { reason });
+      });
+    }
     return { device: loaded.device, reused: false, loadMs, warmUpMs };
   },
 

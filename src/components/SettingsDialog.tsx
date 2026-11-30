@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { themeLabel, type ThemePreference } from '../lib/theme';
 import { Dialog } from './Dialog';
+import { SegmentedControl } from './SegmentedControl';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -26,21 +27,14 @@ export function SettingsDialog({
         <h3 id="settings-appearance" className="settings-section__title">
           Appearance
         </h3>
-        <fieldset className="segmented" aria-describedby="settings-theme-hint">
-          <legend className="field-label">Theme</legend>
-          {THEMES.map((theme) => (
-            <label key={theme} className="segmented__option">
-              <input
-                type="radio"
-                name="theme"
-                value={theme}
-                checked={themePreference === theme}
-                onChange={() => onThemeChange(theme)}
-              />
-              <span>{themeLabel(theme)}</span>
-            </label>
-          ))}
-        </fieldset>
+        <SegmentedControl
+          name="theme"
+          label="Theme"
+          value={themePreference}
+          options={THEMES.map((theme) => ({ value: theme, label: themeLabel(theme) }))}
+          onChange={onThemeChange}
+          describedBy="settings-theme-hint"
+        />
         <p id="settings-theme-hint" className="field-hint">
           System follows your device&apos;s light or dark setting.
         </p>

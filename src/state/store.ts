@@ -1,8 +1,12 @@
 import { create } from 'zustand';
 import { guessMediaKind } from '../lib/files/kinds';
 import { addFilesToQueue, moveInQueue, removeFromQueue, updateInQueue } from '../lib/jobs/queue';
+import type { Capabilities } from '../lib/gpu/capabilities';
 import type { ProbeResult } from '../lib/media/types';
 import { createId } from '../lib/util/id';
+import type { EngineState } from '../services/engine-manager';
+import { INITIAL_ENGINE_STATE } from '../services/engine-manager';
+import { loadSettings, saveSettings, type Settings } from './settings';
 import type { QueueItem } from './types';
 
 export interface AddFilesSummary {
@@ -12,6 +16,13 @@ export interface AddFilesSummary {
 
 export interface AppState {
   items: QueueItem[];
+  settings: Settings;
+  /** Detected browser capabilities; null until detection finishes. */
+  capabilities: Capabilities | null;
+  engine: EngineState;
+  updateSettings: (patch: Partial<Settings>) => void;
+  setCapabilities: (capabilities: Capabilities) => void;
+  setEngineState: (engine: EngineState) => void;
   addFiles: (files: readonly File[]) => AddFilesSummary;
   removeItem: (id: string) => void;
   moveItem: (id: string, direction: -1 | 1) => void;
@@ -35,8 +46,23 @@ export function createQueueItem(file: File): QueueItem {
   };
 }
 
+const storage = typeof localStorage === 'undefined' ? undefined : localStorage;
+
 export const useAppStore = create<AppState>()((set, get) => ({
   items: [],
+  settings: loadSettings(storage),
+  capabilities: null,
+  engine: INITIAL_ENGINE_STATE,
+
+  updateSettings: (patch) => {
+    const settings = { ...get().settings, ...patch };
+    saveSettings(storage, settings);
+    set({ settings });
+  },
+
+  setCapabilities: (capabilities) => set({ capabilities }),
+
+  setEngineState: (engine) => set({ engine }),
 
   addFiles: (files) => {
     const result = addFilesToQueue(get().items, files, createQueueItem);

@@ -48,7 +48,15 @@ function isHandlerResult(value: unknown): value is HandlerResult {
  * Dispatches validated requests to handlers and posts exactly one response per request.
  * Cancellation aborts the handler's signal; the handler decides where it can stop safely.
  */
-export function serveWorker(scope: WorkerScopeLike, handlers: Record<string, Handler>): void {
+export interface WorkerServer {
+  /** Sends an event that is not tied to a request (for example "the GPU was lost"). */
+  broadcast: (type: string, payload: unknown) => void;
+}
+
+export function serveWorker(
+  scope: WorkerScopeLike,
+  handlers: Record<string, Handler>,
+): WorkerServer {
   const controllers = new Map<string, AbortController>();
 
   const post = (message: ResponseMessage | EventMessage, transfer: Transferable[] = []) => {
@@ -105,4 +113,8 @@ export function serveWorker(scope: WorkerScopeLike, handlers: Record<string, Han
         controllers.delete(message.id);
       });
   });
+
+  return {
+    broadcast: (type, payload) => post({ kind: 'event', requestId: null, type, payload }),
+  };
 }

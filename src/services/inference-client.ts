@@ -52,6 +52,13 @@ export class InferenceClient {
     return this.client.isTerminated;
   }
 
+  /** Called when the worker reports that its GPU device was lost. */
+  onGpuLost(listener: () => void): () => void {
+    return this.client.onEvent((event) => {
+      if (event.type === 'gpu-device-lost') listener();
+    });
+  }
+
   async load(
     request: LoadRequest,
     onProgress?: (progress: LoadProgress) => void,

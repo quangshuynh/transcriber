@@ -1,16 +1,18 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Announcer } from './components/Announcer';
 import { Dialog } from './components/Dialog';
 import { DropZone } from './components/DropZone';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { PrivacyDetails, PrivacyNote } from './components/PrivacyNote';
+import { ProcessingSettings } from './components/ProcessingSettings';
 import { QueueList } from './components/QueueList';
 import { SettingsDialog } from './components/SettingsDialog';
 import { useProbeQueue } from './hooks/useProbeQueue';
 import { useTheme } from './hooks/useTheme';
 import { useWindowFileDrop } from './hooks/useWindowFileDrop';
 import { announce } from './lib/announcer';
+import { detectCapabilities } from './lib/gpu/capabilities';
 import { useAppStore } from './state/store';
 
 function describeAdded(added: number, duplicates: number): string {
@@ -36,8 +38,22 @@ export function App() {
   const removeItem = useAppStore((state) => state.removeItem);
   const clearQueue = useAppStore((state) => state.clearQueue);
   const selectTrack = useAppStore((state) => state.selectTrack);
+  const settings = useAppStore((state) => state.settings);
+  const updateSettings = useAppStore((state) => state.updateSettings);
+  const capabilities = useAppStore((state) => state.capabilities);
+  const setCapabilities = useAppStore((state) => state.setCapabilities);
 
   useProbeQueue();
+
+  useEffect(() => {
+    let active = true;
+    void detectCapabilities().then((detected) => {
+      if (active) setCapabilities(detected);
+    });
+    return () => {
+      active = false;
+    };
+  }, [setCapabilities]);
 
   const handleFiles = useCallback(
     (files: File[]) => {
@@ -92,7 +108,13 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         themePreference={preference}
         onThemeChange={setPreference}
-      />
+      >
+        <ProcessingSettings
+          device={settings.device}
+          capabilities={capabilities}
+          onDeviceChange={(device) => updateSettings({ device })}
+        />
+      </SettingsDialog>
       <Dialog
         open={privacyOpen}
         onClose={() => setPrivacyOpen(false)}
