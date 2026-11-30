@@ -27,8 +27,9 @@
   --color-text-muted: #4b4b5a;
   --color-text-subtle: #676776;
 
-  /* The one chromatic accent: primary action, selection, focus. */
-  --color-accent: #5266eb;
+  /* The one chromatic accent: primary action, selection, focus. White text on the fill keeps a
+     5.2:1 contrast (5.9:1 on hover), comfortably above the 4.5:1 minimum. */
+  --color-accent: #4a5de6;
   --color-accent-hover: #4356d8;
   --color-accent-soft: rgb(82 102 235 / 10%);
   --color-on-accent: #ffffff;
@@ -117,8 +118,8 @@
   --color-text-muted: #c3c3cc;
   --color-text-subtle: #9c9cab;
 
-  --color-accent: #5266eb;
-  --color-accent-hover: #6273f0;
+  --color-accent: #4a5de6;
+  --color-accent-hover: #4356d8;
   --color-accent-soft: rgb(82 102 235 / 16%);
   --color-on-accent: #ffffff;
   --color-focus: #8090ff;
