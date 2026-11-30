@@ -45,7 +45,7 @@ export const MODEL_PRESETS: readonly ModelPreset[] = [
     license: 'Apache-2.0',
     description: 'Quick drafts and slower devices. Expect more mistakes on names and noisy audio.',
     dtypes: {
-      webgpuF16: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
+      webgpuF16: { encoder_model: 'fp16', decoder_model_merged: 'q4f16' },
       webgpu: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
       wasm: { encoder_model: 'q8', decoder_model_merged: 'q8' },
     },
@@ -60,7 +60,7 @@ export const MODEL_PRESETS: readonly ModelPreset[] = [
     license: 'Apache-2.0',
     description: 'A good default for clear speech on most computers.',
     dtypes: {
-      webgpuF16: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
+      webgpuF16: { encoder_model: 'fp16', decoder_model_merged: 'q4f16' },
       webgpu: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
       wasm: { encoder_model: 'q8', decoder_model_merged: 'q8' },
     },
@@ -75,7 +75,7 @@ export const MODEL_PRESETS: readonly ModelPreset[] = [
     license: 'Apache-2.0',
     description: 'Noticeably more accurate, especially for accents and other languages.',
     dtypes: {
-      webgpuF16: { encoder_model: 'fp16', decoder_model_merged: 'q4' },
+      webgpuF16: { encoder_model: 'fp16', decoder_model_merged: 'q4f16' },
       webgpu: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
       wasm: { encoder_model: 'q8', decoder_model_merged: 'q8' },
     },

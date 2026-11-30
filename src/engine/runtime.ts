@@ -6,8 +6,7 @@ import asyncifyWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.was
 import plainMjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import plainWasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 
-/** Name of the Cache API bucket Transformers.js stores downloaded model files in. */
-export const MODEL_CACHE_NAME = 'transformers-cache';
+import { MODEL_CACHE_NAME } from './runtime-constants';
 
 let configured = false;
 

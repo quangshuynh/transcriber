@@ -42,18 +42,23 @@ let watchedDevice: unknown = null;
  * browser reclaiming memory) so the main thread can switch to the CPU instead of hanging.
  */
 async function watchGpuDevice(onLost: (reason: string) => void): Promise<void> {
-  const flags = (env.backends.onnx as { webgpu?: { device?: Promise<unknown> } }).webgpu;
-  if (!flags) return;
-  const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000));
-  const device = (await Promise.race([flags.device?.catch(() => null) ?? null, timeout])) as {
-    lost?: Promise<{ reason?: string; message?: string }>;
-  } | null;
-  if (!device?.lost || device === watchedDevice) return;
-  watchedDevice = device;
-  void device.lost.then((info) => {
-    if (info?.reason === 'destroyed') return; // Released on purpose when unloading.
-    onLost(info?.message || info?.reason || 'unknown');
-  });
+  try {
+    const flags = (env.backends.onnx as { webgpu?: { device?: unknown } }).webgpu;
+    if (!flags) return;
+    // Depending on the runtime build this is a GPUDevice or a promise of one.
+    const timeout = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000));
+    const device = (await Promise.race([Promise.resolve(flags.device), timeout])) as {
+      lost?: Promise<{ reason?: string; message?: string }>;
+    } | null;
+    if (!device?.lost || device === watchedDevice) return;
+    watchedDevice = device;
+    void device.lost.then((info) => {
+      if (info?.reason === 'destroyed') return; // Released on purpose when unloading.
+      onLost(info?.message || info?.reason || 'unknown');
+    });
+  } catch {
+    // Device-loss detection is best effort; failures surface as inference errors instead.
+  }
 }
 
 const server = serveWorker(self as unknown as WorkerScopeLike, {
