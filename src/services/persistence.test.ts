@@ -70,6 +70,13 @@ describe('recovery after a reload', () => {
     expect(shared.isHeld('transcriber-job-paused')).toBe(true);
   });
 
+  it('still describes a job as interrupted when an earlier visit marked it', async () => {
+    const db = await database();
+    await saveJob(db, stored('earlier', 'interrupted'));
+    const [recovered] = await persistence.recover();
+    expect(recovered?.job.note).toMatch(/interrupted when the page closed/);
+  });
+
   it('recovers a job once the page that is reloading lets go of it', async () => {
     const db = await database();
     await saveJob(db, stored('reloaded', 'running'));

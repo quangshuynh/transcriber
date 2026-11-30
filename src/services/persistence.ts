@@ -201,27 +201,32 @@ export const persistence = {
     if (!enabled()) return [];
     const db = await getDb();
     if (!db) return [];
-    const claimed = new Set<string>();
+    const claimed: string[] = [];
     try {
       const candidates = (await loadJobs(db)).filter((record) =>
         ['queued', 'running', 'interrupted', 'paused'].includes(record.status),
       );
+      // A page that is reloading lets go of its jobs a moment after this one starts.
       const results = await Promise.all(
         candidates.map((record) => claimJob(record.id, RELOAD_GRACE_MS)),
       );
       const elsewhere = new Set<string>();
-      candidates.forEach((record, index) => (results[index] ? claimed : elsewhere).add(record.id));
-      const interrupted = new Set(
-        (await markInterruptedJobs(db, elsewhere)).map((record) => record.id),
-      );
-      const unfinished = (await loadJobs(db)).filter(
-        (record) => claimed.has(record.id) && ['interrupted', 'paused'].includes(record.status),
-      );
+      candidates.forEach((record, index) => {
+        if (results[index]) claimed.push(record.id);
+        else elsewhere.add(record.id);
+      });
+      await markInterruptedJobs(db, elsewhere);
       const recovered: QueueItem[] = [];
-      for (const record of unfinished) {
-        const segments = await loadSegments(db, record.id);
-        const edits = await loadEdits(db, record.id);
-        recovered.push(recordToItem(record, segments, interrupted.has(record.id), edits));
+      for (const id of claimed) {
+        // Read again: the page that was reloading may have saved once more before letting go.
+        const record = await loadJob(db, id);
+        if (!record || !['interrupted', 'paused'].includes(record.status)) {
+          releaseJob(id);
+          continue;
+        }
+        const segments = await loadSegments(db, id);
+        const edits = await loadEdits(db, id);
+        recovered.push(recordToItem(record, segments, record.status === 'interrupted', edits));
       }
       return recovered;
     } catch {
