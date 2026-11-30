@@ -242,9 +242,11 @@ export class TranscriptionController {
       },
     });
 
+    let openElsewhere = false;
     try {
       // Only the tab that has the job open may write it (see job-locks).
       if (!(await claimJob(itemId))) {
+        openElsewhere = true;
         throw new Error(
           'This transcription is open in another tab. Continue it there, or close that tab and try again.',
         );
@@ -272,7 +274,8 @@ export class TranscriptionController {
           finishedAt: Date.now(),
         });
         const failed = findItem(itemId)?.job;
-        if (failed) void persistence.saveStatus(itemId, failed);
+        // The other tab's saved copy is left as it is.
+        if (failed && !openElsewhere) void persistence.saveStatus(itemId, failed);
         announce(`${sanitizeDisplayName(item.name)} failed: ${classified.message}`, 'assertive');
       }
     } finally {
@@ -322,9 +325,7 @@ export class TranscriptionController {
             ...current,
             partial: { text, startSec: windowStartSec },
           })),
-        onGap: (gap) => {
-          this.update(itemId, token, (current) => ({ ...current, gaps: [...current.gaps, gap] }));
-        },
+        onGap: (gap) => this.addGap(itemId, token, gap),
         onRetry: (attempt, message) =>
           this.update(itemId, token, (current) => ({
             ...current,
@@ -372,6 +373,12 @@ export class TranscriptionController {
     const startSec = item.job.progress.processedSec;
     const extraction = await this.openExtraction(itemId, token, startSec);
     if (!extraction || !this.active) return;
+    // A retry of the end of the file that was paused, cancelled, or interrupted leaves the job
+    // inside that gap. This run transcribes its audio, so the gap shrinks as it goes.
+    this.active.retrying =
+      retryableGaps(item.job.gaps).find(
+        (gap) => gap.start <= startSec + 0.05 && gap.end > startSec + 0.05,
+      ) ?? null;
     const runner = this.makeRunner(itemId, token, extraction, settings, caps, promptTokens, {
       startSec,
       durationSec: totalSec,
@@ -379,6 +386,7 @@ export class TranscriptionController {
     this.active.runner = runner;
     if (this.active.pauseRequested) runner.pause();
     const outcome = await runner.run();
+    if (this.active?.token === token) this.active.retrying = null;
     this.finishRun(itemId, token, outcome, item);
   }
 
@@ -511,6 +519,33 @@ export class TranscriptionController {
     }));
     const job = findItem(itemId)?.job;
     if (job) await persistence.saveWindow(itemId, report.segments, job);
+  }
+
+  /**
+   * Records a gap the runner found. A gap already recorded (damage found again after a pause)
+   * is not added twice. A gap at the start of the gap being redone accounts for that audio, so
+   * the redone gap moves past it.
+   */
+  private addGap(itemId: string, token: number, gap: TranscriptGap): void {
+    const active = this.active;
+    if (!active || active.itemId !== itemId || active.token !== token) return;
+    const current = findItem(itemId)?.job;
+    if (!current) return;
+    const retrying = active.retrying;
+    const known = current.gaps.some(
+      (other) =>
+        other !== retrying &&
+        other.kind === gap.kind &&
+        Math.abs(other.start - gap.start) < 0.05 &&
+        Math.abs(other.end - gap.end) < 0.05,
+    );
+    let gaps = known ? [...current.gaps] : [...current.gaps, gap];
+    if (retrying && gap.start <= retrying.start + 0.05) {
+      const shrunk = shrinkGap(gaps, retrying, gap.end);
+      gaps = shrunk.gaps;
+      active.retrying = shrunk.retrying;
+    }
+    this.update(itemId, token, (job) => ({ ...job, gaps }));
   }
 }
 

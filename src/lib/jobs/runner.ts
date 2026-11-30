@@ -197,11 +197,13 @@ export class WindowRunner {
           read = await this.extraction.read(seek, length, this.controller.signal);
         } catch (error) {
           if (isCancellation(error) || this.controller.signal.aborted) return outcome('cancelled');
-          // The rest of the file cannot be decoded: record it and stop.
+          // The rest of the file (or of the range being redone) cannot be decoded: record it and
+          // stop.
           const at = seek / SAMPLE_RATE;
+          const end = this.config.endSec ?? this.config.durationSec ?? at;
           await this.addGap({
             start: roundTime(at),
-            end: roundTime(Math.max(at, this.config.durationSec ?? at)),
+            end: roundTime(Math.max(at, end)),
             kind: 'damaged',
             reason: `The audio from ${formatTimestamp(at)} onward could not be decoded. ${
               error instanceof Error ? error.message : ''

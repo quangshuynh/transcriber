@@ -172,6 +172,30 @@ function job(id: string) {
   return found.job;
 }
 
+/** Changes what the next opened extraction returns, for files that are partly damaged. */
+function nextExtraction(
+  read: (
+    original: (start: number, length: number) => Promise<ReadResult>,
+    start: number,
+    length: number,
+  ) => Promise<ReadResult>,
+) {
+  const open = vi.mocked(ExtractionClient.open);
+  const openNormally = open.getMockImplementation()!;
+  open.mockImplementationOnce(async (...args) => {
+    const client = (await openNormally(...args)) as unknown as {
+      read: (start: number, length: number) => Promise<ReadResult>;
+    };
+    return {
+      ...client,
+      read: (start: number, length: number) =>
+        read((from, count) => client.read(from, count), start, length),
+    } as never;
+  });
+}
+
+const finished = (id: string) => !['queued', 'preparing', 'running'].includes(job(id).status);
+
 async function waitFor(predicate: () => boolean, timeout = 2000): Promise<void> {
   const started = Date.now();
   while (!predicate()) {
@@ -363,18 +387,88 @@ describe('TranscriptionController', () => {
     const release = shared.holdElsewhere('transcriber-job-elsewhere');
     // Ids no other test has used: this tab keeps the jobs it has claimed.
     useAppStore.setState({ items: [item('elsewhere'), item('free')] });
+    const saveStatus = vi.spyOn(persistence, 'saveStatus');
     try {
       const controller = new TranscriptionController();
       controller.start();
       await waitFor(() => job('free').status === 'completed');
       expect(job('elsewhere').status).toBe('failed');
       expect(job('elsewhere').error).toMatch(/open in another tab/);
+      // The other tab's saved copy is not written.
+      expect(saveStatus).not.toHaveBeenCalledWith('elsewhere', expect.anything());
       // Only the other file was transcribed.
       expect(engine.transcribe).toHaveBeenCalledTimes(3);
     } finally {
       release();
       vi.unstubAllGlobals();
     }
+  });
+
+  it.each(['resume', 'continueJob'] as const)(
+    'finishes an interrupted retry of the end of a file without repeating it (%s)',
+    async (action) => {
+      // Decoding failed from 60 s on, and the retry of that part stopped before its first
+      // window: the job is at 60 s with the rest of the file recorded as missing.
+      const controller = new TranscriptionController();
+      const base = createJobState(RECORDING_SEC);
+      const stopped = item('a');
+      stopped.job = {
+        ...base,
+        status: action === 'resume' ? 'paused' : 'cancelled',
+        gaps: [{ start: 60, end: 90, kind: 'damaged', reason: 'could not be decoded' }],
+        progress: { ...base.progress, processedSec: 60, totalSec: 90 },
+      };
+      useAppStore.setState({ items: [stopped] });
+      controller[action]('a');
+      await waitFor(() => finished('a'));
+      expect(job('a').status).toBe('completed');
+      expect(job('a').gaps).toEqual([]);
+      expect(job('a').segments.map((segment) => segment.text)).toEqual(['window at 60']);
+    },
+  );
+
+  it('keeps one gap when the end of a file still cannot be decoded on retry', async () => {
+    const controller = new TranscriptionController();
+    const base = createJobState(RECORDING_SEC);
+    const failed = item('a');
+    failed.job = {
+      ...base,
+      status: 'incomplete',
+      gaps: [{ start: 60, end: 90, kind: 'damaged', reason: 'could not be decoded' }],
+      progress: { ...base.progress, processedSec: 60, totalSec: 90 },
+    };
+    useAppStore.setState({ items: [failed] });
+    nextExtraction((read, start, length) => {
+      if (start >= 60 * 16000) return Promise.reject(new Error('bad packet'));
+      return read(start, length);
+    });
+    controller.retryFailed('a');
+    await waitFor(() => finished('a'));
+    expect(job('a').status).toBe('incomplete');
+    expect(job('a').gaps).toHaveLength(1);
+    expect(job('a').gaps).toMatchObject([{ start: 60, end: 90, kind: 'damaged' }]);
+  });
+
+  it('records damaged audio once when a resumed run finds it again', async () => {
+    // The decoder reads ahead, so damage can be recorded before the job pauses earlier on.
+    const controller = new TranscriptionController();
+    const base = createJobState(RECORDING_SEC);
+    const paused = item('a');
+    paused.job = {
+      ...base,
+      status: 'paused',
+      gaps: [{ start: 70, end: 71, kind: 'damaged', reason: 'skipped' }],
+      progress: { ...base.progress, processedSec: 30, totalSec: 90 },
+    };
+    useAppStore.setState({ items: [paused] });
+    nextExtraction(async (read, start, length) => ({
+      ...(await read(start, length)),
+      damagedRanges: [{ startSec: 70, endSec: 71 }],
+    }));
+    controller.resume('a');
+    await waitFor(() => finished('a'));
+    expect(job('a').status).toBe('incomplete');
+    expect(job('a').gaps).toHaveLength(1);
   });
 
   it('keeps a retried part that fails again recorded as missing', async () => {
