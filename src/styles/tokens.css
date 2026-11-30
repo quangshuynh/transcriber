@@ -1,0 +1,101 @@
+/*
+ * Design tokens. Neutral "ink on paper" palette with a single ink-blue accent that is
+ * reserved for progress, links, and focus. Light values are the default; dark values
+ * apply when the resolved theme is dark (see src/lib/theme.ts).
+ */
+:root {
+  color-scheme: light;
+
+  --color-bg: #fcfcfc;
+  --color-surface: #f4f4f5;
+  --color-surface-raised: #ffffff;
+  --color-border: #e4e4e7;
+  --color-border-strong: #c9c9cf;
+  --color-text: #18181b;
+  --color-text-muted: #52525b;
+  --color-text-subtle: #6b6b74;
+  --color-accent: #2b4acb;
+  --color-accent-soft: #e7ebfb;
+  --color-on-accent: #ffffff;
+  --color-primary: #18181b;
+  --color-primary-hover: #33333a;
+  --color-on-primary: #fafafa;
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-warning: #8a5300;
+  --color-warning-soft: #fdf3e1;
+  --color-success: #1d7346;
+  --color-success-soft: #e6f4ec;
+  --color-highlight: #fff0a8;
+  --color-highlight-active: #ffd54a;
+  --color-timeline-done: var(--color-accent);
+  --color-timeline-silent: #c9c9cf;
+  --color-timeline-pending: #ececef;
+  --color-timeline-failed: var(--color-danger);
+  --shadow-raised: 0 1px 2px rgb(24 24 27 / 6%), 0 8px 24px rgb(24 24 27 / 10%);
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Helvetica Neue', Arial, 'Noto Sans',
+    sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji';
+  --font-serif:
+    'Iowan Old Style', 'Palatino Linotype', Palatino, Charter, 'Bitstream Charter', 'Sitka Text',
+    Cambria, Georgia, 'Noto Serif', serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, 'Liberation Mono', monospace;
+
+  /* Minor-third type scale on a 16px base. */
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-md: 1.125rem;
+  --text-lg: 1.375rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.25rem;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  --content-width: 60rem;
+  --header-height: 3.5rem;
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-bg: #161618;
+  --color-surface: #1f1f23;
+  --color-surface-raised: #26262b;
+  --color-border: #2f2f35;
+  --color-border-strong: #45454d;
+  --color-text: #ededef;
+  --color-text-muted: #b4b4bc;
+  --color-text-subtle: #8f8f99;
+  --color-accent: #9aabff;
+  --color-accent-soft: #252b4a;
+  --color-on-accent: #10142b;
+  --color-primary: #ededef;
+  --color-primary-hover: #d4d4d8;
+  --color-on-primary: #161618;
+  --color-danger: #ff8f80;
+  --color-danger-soft: #3a1f1d;
+  --color-warning: #f2c26b;
+  --color-warning-soft: #352a17;
+  --color-success: #74d39f;
+  --color-success-soft: #18301f;
+  --color-highlight: #5b4a00;
+  --color-highlight-active: #8a6f00;
+  --color-timeline-silent: #45454d;
+  --color-timeline-pending: #2a2a30;
+  --shadow-raised: 0 1px 2px rgb(0 0 0 / 40%), 0 12px 32px rgb(0 0 0 / 45%);
+}

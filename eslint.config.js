@@ -31,11 +31,21 @@ export default defineConfig([
   },
   {
     files: ['**/*.{js,mjs}'],
+    ignores: ['public/**'],
     extends: [js.configs.recommended],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: 'module',
       globals: { ...globals.node },
+    },
+  },
+  {
+    files: ['public/**/*.js'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'script',
+      globals: { ...globals.browser },
     },
   },
 ]);
