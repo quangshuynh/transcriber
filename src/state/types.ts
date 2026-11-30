@@ -23,4 +23,8 @@ export interface QueueItem {
   /** Audio track chosen for transcription; null until the file has been inspected. */
   selectedTrackId: number | null;
   job: JobState;
+  /** Persistent handle, kept only when the user allowed the site to remember file access. */
+  fileHandle?: FileSystemFileHandle;
+  /** True for jobs restored from browser storage after the page was closed. */
+  recovered?: boolean;
 }

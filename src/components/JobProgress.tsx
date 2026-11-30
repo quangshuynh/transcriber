@@ -25,9 +25,10 @@ export function JobProgress({ item, filesRemaining, actions }: JobProgressProps)
     startSec: progress.runStartSec,
     processedSec: progress.processedSec,
     totalSec: progress.totalSec,
-    activeMs: progress.activeMs,
+    activeMs: progress.activeMs - progress.runStartActiveMs,
     windowsDone: progress.windowsDone,
   });
+  const working = job.status === 'running' || job.status === 'pausing';
   const name = sanitizeDisplayName(item.name);
   const percent = metrics.fraction === null ? null : Math.floor(metrics.fraction * 100);
 
@@ -92,11 +93,11 @@ export function JobProgress({ item, filesRemaining, actions }: JobProgressProps)
         <div>
           <dt>Remaining</dt>
           <dd className="tabular">
-            {metrics.etaSec !== null
-              ? `About ${formatDuration(metrics.etaSec)}`
-              : job.status === 'running'
-                ? 'Measuring…'
-                : '—'}
+            {!working
+              ? '—'
+              : metrics.etaSec !== null
+                ? `About ${formatDuration(metrics.etaSec)}`
+                : 'Measuring…'}
           </dd>
         </div>
         <div>

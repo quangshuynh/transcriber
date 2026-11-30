@@ -16,6 +16,8 @@ export type JobStatus =
 export interface JobProgress {
   /** Media time where the current run started (non-zero after a resume). */
   runStartSec: number;
+  /** Active time already spent before the current run, so speed covers this run only. */
+  runStartActiveMs: number;
   /** Everything before this media time has been processed. */
   processedSec: number;
   /** Length of the audio track, or null when unknown. */
@@ -58,6 +60,7 @@ export function createJobState(totalSec: number | null = null): JobState {
     partial: null,
     progress: {
       runStartSec: 0,
+      runStartActiveMs: 0,
       processedSec: 0,
       totalSec,
       windowsDone: 0,

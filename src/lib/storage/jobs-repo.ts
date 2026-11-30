@@ -1,0 +1,119 @@
+import type { TranscriptSegment } from '../transcript/types';
+import type { Db, JobRecord, SegmentRecord } from './db';
+
+/** Fields of a job record that change at every checkpoint. */
+export type Checkpoint = Pick<
+  JobRecord,
+  | 'status'
+  | 'processedSec'
+  | 'contextTokens'
+  | 'detectedLanguage'
+  | 'gaps'
+  | 'silentRanges'
+  | 'windowsDone'
+  | 'activeMs'
+  | 'completedAt'
+>;
+
+function segmentRange(jobId: string): IDBKeyRange {
+  return IDBKeyRange.bound([jobId, -Infinity, ''], [jobId, Infinity, '￿']);
+}
+
+function toRecord(jobId: string, segment: TranscriptSegment): SegmentRecord {
+  return { ...segment, jobId };
+}
+
+function fromRecord(record: SegmentRecord): TranscriptSegment {
+  const { jobId: _jobId, ...segment } = record;
+  return segment;
+}
+
+export async function saveJob(db: Db, record: JobRecord): Promise<void> {
+  await db.put('jobs', record);
+}
+
+/**
+ * Stores a window's new segments and the job's new checkpoint in one transaction. Either both
+ * are written or neither is, so a crash between windows can never leave segments without the
+ * matching position (which would duplicate them on resume) or the reverse (which would lose
+ * them).
+ */
+export async function saveWindow(
+  db: Db,
+  jobId: string,
+  segments: readonly TranscriptSegment[],
+  checkpoint: Partial<Checkpoint>,
+): Promise<void> {
+  const tx = db.transaction(['jobs', 'segments'], 'readwrite');
+  const jobs = tx.objectStore('jobs');
+  const store = tx.objectStore('segments');
+  const existing = await jobs.get(jobId);
+  if (!existing) {
+    tx.abort();
+    // The aborted transaction's completion promise rejects; it is expected here.
+    await tx.done.catch(() => undefined);
+    throw new Error('The job to update is no longer stored.');
+  }
+  for (const segment of segments) await store.put(toRecord(jobId, segment));
+  await jobs.put({ ...existing, ...checkpoint, updatedAt: Date.now() });
+  await tx.done;
+}
+
+/** Replaces every segment of a job (used after an edit or when a range is retried). */
+export async function replaceSegments(
+  db: Db,
+  jobId: string,
+  segments: readonly TranscriptSegment[],
+): Promise<void> {
+  const tx = db.transaction('segments', 'readwrite');
+  await tx.store.delete(segmentRange(jobId));
+  for (const segment of segments) await tx.store.put(toRecord(jobId, segment));
+  await tx.done;
+}
+
+export async function loadJobs(db: Db): Promise<JobRecord[]> {
+  const jobs = await db.getAllFromIndex('jobs', 'byUpdated');
+  return jobs.reverse();
+}
+
+export async function loadJob(db: Db, jobId: string): Promise<JobRecord | undefined> {
+  return db.get('jobs', jobId);
+}
+
+/** Segments of a job in time order. */
+export async function loadSegments(db: Db, jobId: string): Promise<TranscriptSegment[]> {
+  const records = await db.getAll('segments', segmentRange(jobId));
+  return records.map(fromRecord);
+}
+
+export async function deleteJob(db: Db, jobId: string): Promise<void> {
+  const tx = db.transaction(['jobs', 'segments'], 'readwrite');
+  await tx.objectStore('segments').delete(segmentRange(jobId));
+  await tx.objectStore('jobs').delete(jobId);
+  await tx.done;
+}
+
+export async function clearHistory(db: Db): Promise<void> {
+  const tx = db.transaction(['jobs', 'segments'], 'readwrite');
+  await tx.objectStore('segments').clear();
+  await tx.objectStore('jobs').clear();
+  await tx.done;
+}
+
+/**
+ * Jobs that were running when the page closed. They are marked "interrupted" so the interface
+ * can offer to resume them.
+ */
+export async function markInterruptedJobs(db: Db): Promise<JobRecord[]> {
+  const interrupted: JobRecord[] = [];
+  const tx = db.transaction('jobs', 'readwrite');
+  for (const record of await tx.store.getAll()) {
+    if (record.status === 'running' || record.status === 'queued') {
+      const updated: JobRecord = { ...record, status: 'interrupted' };
+      await tx.store.put(updated);
+      interrupted.push(updated);
+    }
+  }
+  await tx.done;
+  return interrupted;
+}

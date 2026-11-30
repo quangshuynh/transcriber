@@ -28,6 +28,13 @@ export interface AppState {
   selectedItemId: string | null;
   selectItem: (id: string | null) => void;
   updateJob: (id: string, update: (job: JobState) => JobState) => void;
+  /** Adds jobs restored from storage (skipping ids already present). */
+  restoreItems: (items: QueueItem[]) => void;
+  /** Attaches the reselected original file to a recovered job. */
+  attachFile: (id: string, file: File, handle?: FileSystemFileHandle) => void;
+  /** Set when progress could not be saved (for example, storage is full). */
+  persistenceError: string | null;
+  setPersistenceError: (message: string | null) => void;
   addFiles: (files: readonly File[]) => AddFilesSummary;
   removeItem: (id: string) => void;
   moveItem: (id: string, direction: -1 | 1) => void;
@@ -73,6 +80,26 @@ export const useAppStore = create<AppState>()((set, get) => ({
   selectedItemId: null,
 
   selectItem: (id) => set({ selectedItemId: id }),
+
+  restoreItems: (restored) =>
+    set((state) => {
+      const known = new Set(state.items.map((item) => item.id));
+      const fresh = restored.filter((item) => !known.has(item.id));
+      return fresh.length > 0 ? { items: [...fresh, ...state.items] } : {};
+    }),
+
+  attachFile: (id, file, handle) =>
+    set((state) => ({
+      items: updateInQueue(state.items, id, (item) => ({
+        ...item,
+        file,
+        ...(handle ? { fileHandle: handle } : {}),
+      })),
+    })),
+
+  persistenceError: null,
+
+  setPersistenceError: (message) => set({ persistenceError: message }),
 
   updateJob: (id, update) =>
     set((state) => ({

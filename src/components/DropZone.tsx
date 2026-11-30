@@ -9,12 +9,20 @@ interface DropZoneProps {
   /** Compact layout once files are queued. */
   compact: boolean;
   disabled?: boolean;
+  /** Replaces the native file input, e.g. with a picker that keeps file handles. */
+  onChooseFiles?: () => void;
 }
 
-export function DropZone({ onFiles, dragging, compact, disabled = false }: DropZoneProps) {
+export function DropZone({
+  onFiles,
+  dragging,
+  compact,
+  disabled = false,
+  onChooseFiles,
+}: DropZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const openPicker = () => inputRef.current?.click();
+  const openPicker = () => (onChooseFiles ? onChooseFiles() : inputRef.current?.click());
 
   return (
     <div

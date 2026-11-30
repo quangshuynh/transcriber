@@ -14,6 +14,7 @@ import { useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
 import { effectiveModelId, getEngineManager } from './engine';
 import { ExtractionClient } from './extraction-client';
+import { persistence } from './persistence';
 
 /** What a queued job should do when it starts. */
 type RunMode = 'continue' | 'retry-gaps';
@@ -123,6 +124,8 @@ export class TranscriptionController {
       const status = tryTransition(job.status, 'cancel');
       return status === job.status ? job : { ...job, status, partial: null, note: null };
     });
+    const job = findItem(itemId)?.job;
+    if (job) void persistence.saveStatus(itemId, job);
   }
 
   cancelAll(): void {
@@ -136,6 +139,7 @@ export class TranscriptionController {
     if (tryTransition(item.job.status, 'reset') === item.job.status) return;
     this.modes.delete(itemId);
     useAppStore.getState().updateJob(itemId, () => createJobState(trackDuration(item)));
+    void persistence.remove(itemId);
   }
 
   /** Stops everything and empties the list. */
@@ -218,6 +222,7 @@ export class TranscriptionController {
         ...item.job.progress,
         totalSec,
         runStartSec: item.job.progress.processedSec,
+        runStartActiveMs: item.job.progress.activeMs,
       },
     });
 
@@ -226,6 +231,8 @@ export class TranscriptionController {
       if (this.active?.token !== token) return;
       const promptTokens = await getEngineManager().encodePrompt(settings.initialPrompt);
       this.transitionRun(itemId, token, 'start', { device });
+      const started = findItem(itemId);
+      if (started) await persistence.startJob(started, modelId);
       if (mode === 'retry-gaps') {
         await this.retryGaps(itemId, token, settings, caps, promptTokens);
       } else {
@@ -239,6 +246,8 @@ export class TranscriptionController {
           error: classified.message,
           finishedAt: Date.now(),
         });
+        const failed = findItem(itemId)?.job;
+        if (failed) void persistence.saveStatus(itemId, failed);
         announce(`${sanitizeDisplayName(item.name)} failed: ${classified.message}`, 'assertive');
       }
     } finally {
@@ -407,15 +416,22 @@ export class TranscriptionController {
         activeMs: active.activeBeforeMs + (performance.now() - active.runStartedAt),
       },
     }));
+    const finalJob = findItem(itemId)?.job;
+    if (finalJob) void persistence.saveStatus(itemId, finalJob);
     const name = sanitizeDisplayName(item.name);
-    const status = findItem(itemId)?.job.status;
+    const status = finalJob?.status;
     if (status === 'completed') announce(`${name}: transcription complete.`);
     else if (status === 'incomplete')
       announce(`${name}: finished with gaps. Some parts could not be transcribed.`, 'assertive');
     else if (status === 'paused') announce(`${name}: paused.`);
   }
 
-  private applyWindow(itemId: string, token: number, report: WindowReport, advance: boolean): void {
+  private async applyWindow(
+    itemId: string,
+    token: number,
+    report: WindowReport,
+    advance: boolean,
+  ): Promise<void> {
     const active = this.active;
     if (!active || active.itemId !== itemId || active.token !== token) return;
     const activeMs = active.activeBeforeMs + (performance.now() - active.runStartedAt);
@@ -442,6 +458,8 @@ export class TranscriptionController {
         decodedUntilSec: advance ? report.decodedUntilSec : job.progress.decodedUntilSec,
       },
     }));
+    const job = findItem(itemId)?.job;
+    if (job) await persistence.saveWindow(itemId, report.segments, job);
   }
 }
 

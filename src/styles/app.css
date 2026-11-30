@@ -1043,3 +1043,27 @@
   justify-content: flex-end;
   gap: var(--space-2);
 }
+
+/* ---------- Recovery ---------- */
+
+.recovery .section-heading > svg {
+  color: var(--color-text-muted);
+}
+
+.recovery__list {
+  display: grid;
+}
+
+.recovery__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-divider);
+}
+
+.recovery__name {
+  font-weight: var(--weight-medium);
+}

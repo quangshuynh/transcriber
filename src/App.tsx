@@ -4,6 +4,8 @@ import { Dialog } from './components/Dialog';
 import { DropZone } from './components/DropZone';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
+import { HistorySettings } from './components/HistorySettings';
+import { RecoveryBanner } from './components/RecoveryBanner';
 import { JobControls } from './components/JobControls';
 import { JobProgress } from './components/JobProgress';
 import { ModelManager } from './components/ModelManager';
@@ -27,6 +29,10 @@ import { ACTIVE_STATUSES } from './state/job';
 import { isItemReady } from './state/selectors';
 import { useAppStore } from './state/store';
 import { transcriptionController } from './services/transcription-controller';
+import { persistence, recordToItem } from './services/persistence';
+import { ensureFile } from './services/recovery';
+import { pickFilesWithHandles, supportsFileHandles } from './services/file-access';
+import type { QueueItem } from './state/types';
 
 function describeAdded(added: number, duplicates: number): string {
   const parts: string[] = [];
@@ -57,6 +63,32 @@ export function App() {
   const engine = useAppStore((state) => state.engine);
   const selectedItemId = useAppStore((state) => state.selectedItemId);
   const selectItem = useAppStore((state) => state.selectItem);
+  const restoreItems = useAppStore((state) => state.restoreItems);
+  const attachFile = useAppStore((state) => state.attachFile);
+  const persistenceError = useAppStore((state) => state.persistenceError);
+  const recoverable = items.filter((item) => item.recovered && item.job.status === 'paused');
+
+  useEffect(() => {
+    let active = true;
+    void persistence.recover().then((recovered) => {
+      if (!active || recovered.length === 0) return;
+      restoreItems(recovered);
+      announce(
+        recovered.length === 1
+          ? 'An unfinished transcription was recovered.'
+          : `${recovered.length} unfinished transcriptions were recovered.`,
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [restoreItems]);
+
+  const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'continue') => {
+    if (!(await ensureFile(item))) return;
+    if (mode === 'resume') transcriptionController.resume(item.id);
+    else transcriptionController.continueJob(item.id);
+  }, []);
   const busy = items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
   const startable = items.filter((item) => isItemReady(item) && item.job.status === 'idle');
   const [confirmClear, setConfirmClear] = useState(false);
@@ -125,7 +157,37 @@ export function App() {
           <PrivacyNote onShowDetails={() => setPrivacyOpen(true)} />
         </section>
 
-        <DropZone onFiles={handleFiles} dragging={dragging} compact={items.length > 0} />
+        <RecoveryBanner
+          items={recoverable}
+          onResume={(item) => void resumeItem(item, 'resume')}
+          onShow={(item) => selectItem(item.id)}
+          onDiscard={(item) => {
+            void persistence.remove(item.id);
+            removeItem(item.id);
+            announce('Saved progress discarded.');
+          }}
+        />
+
+        <DropZone
+          onFiles={handleFiles}
+          dragging={dragging}
+          compact={items.length > 0}
+          {...(settings.rememberFileAccess && settings.persistHistory && supportsFileHandles()
+            ? {
+                onChooseFiles: () => {
+                  void pickFilesWithHandles().then((picked) => {
+                    if (!picked) return;
+                    const { added } = addFiles(picked.map((entry) => entry.file));
+                    for (const item of added) {
+                      const match = picked.find((entry) => entry.file === item.file);
+                      if (match) attachFile(item.id, match.file, match.handle);
+                    }
+                    announce(describeAdded(added.length, picked.length - added.length));
+                  });
+                },
+              }
+            : {})}
+        />
 
         <QueueList
           items={items}
@@ -191,12 +253,12 @@ export function App() {
                   job={shownItem.job}
                   fileName={shownItem.name}
                   onPause={() => transcriptionController.pause(shownItem.id)}
-                  onResume={() => transcriptionController.resume(shownItem.id)}
+                  onResume={() => void resumeItem(shownItem, 'resume')}
                   onCancel={() => {
                     transcriptionController.cancel(shownItem.id);
                     announce('Transcription cancelled.');
                   }}
-                  onContinue={() => transcriptionController.continueJob(shownItem.id)}
+                  onContinue={() => void resumeItem(shownItem, 'continue')}
                   onRetryFailed={() => transcriptionController.retryFailed(shownItem.id)}
                   onStartOver={() => {
                     transcriptionController.reset(shownItem.id);
@@ -242,6 +304,19 @@ export function App() {
           }
           onDownload={loadModel}
           refreshKey={engine.status}
+        />
+        <HistorySettings
+          persistHistory={settings.persistHistory}
+          rememberFileAccess={settings.rememberFileAccess}
+          persistenceError={persistenceError}
+          onChange={updateSettings}
+          refreshKey={items.map((item) => item.job.status).join()}
+          onOpen={async (record) => {
+            const segments = await persistence.segments(record.id);
+            restoreItems([recordToItem(record, segments, false)]);
+            selectItem(record.id);
+            setSettingsOpen(false);
+          }}
         />
       </SettingsDialog>
       <Dialog

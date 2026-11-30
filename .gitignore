@@ -17,6 +17,9 @@ playwright/.cache
 .cache
 bench-results
 
+# Browser automation tool output
+.playwright-mcp
+
 # Logs
 logs
 *.log
