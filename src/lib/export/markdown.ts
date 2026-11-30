@@ -1,6 +1,7 @@
 import { formatTimestamp } from '../format/time';
 import {
   emptyTranscriptNote,
+  reachedEnd,
   joinTexts,
   languageLabel,
   paragraphs,
@@ -39,9 +40,7 @@ export function partialStatus(document: ExportDocument): string | null {
   if (document.complete) return null;
   const count = document.gaps.length;
   const gaps = count > 0 ? `${count} part${count === 1 ? '' : 's'} could not be transcribed` : null;
-  const reachedEnd =
-    document.durationSec !== null && document.processedSec >= document.durationSec - 0.5;
-  if (reachedEnd) return gaps ? `Partial; ${gaps}` : 'Partial';
+  if (reachedEnd(document)) return gaps ? `Partial; ${gaps}` : 'Partial';
   let progress = `Partial, transcribed up to ${formatTimestamp(document.processedSec)}`;
   if (document.durationSec) progress += ` of ${formatTimestamp(document.durationSec)}`;
   return gaps ? `${progress}; ${gaps}` : progress;

@@ -1,7 +1,7 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { Check, Copy, Download, FileArchive, TriangleExclamationPoint } from 'lucide-react';
 import { exportTranscript, FORMAT_LABELS, type ExportFormat } from '../lib/export';
-import type { ExportDocument } from '../lib/export/document';
+import { reachedEnd, type ExportDocument } from '../lib/export/document';
 import type { MarkdownPreset } from '../lib/export/markdown';
 import { parseMarkdownPreview, previewExcerpt, type PreviewBlock } from '../lib/export/preview';
 import { announce } from '../lib/announcer';
@@ -53,9 +53,7 @@ function partialNotice(item: QueueItem, document: ExportDocument): string {
   if (ACTIVE_STATUSES.includes(item.job.status)) {
     return `Still transcribing. Exporting now saves the text up to ${upTo}, marked as partial.${gaps}`;
   }
-  const reachedEnd =
-    document.durationSec !== null && document.processedSec >= document.durationSec - 0.5;
-  if (reachedEnd) return `This transcript is marked as partial.${gaps}`;
+  if (reachedEnd(document)) return `This transcript is marked as partial.${gaps}`;
   return `Transcribed up to ${upTo}${of}. Exports are marked as partial.${gaps}`;
 }
 

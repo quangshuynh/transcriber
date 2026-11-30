@@ -97,6 +97,16 @@ export function languageLabel(document: ExportDocument): string | null {
   return document.language ? languageName(document.language) : null;
 }
 
+/**
+ * True when processing went all the way through the recording: what is missing, if anything, is
+ * recorded as gaps (for example, a file that ends before its stated length).
+ */
+export function reachedEnd(document: ExportDocument): boolean {
+  if (document.durationSec === null) return false;
+  const covered = Math.max(document.processedSec, ...document.gaps.map((gap) => gap.end));
+  return covered >= document.durationSec - 0.5;
+}
+
 /** Said in place of the transcript when there is no text at all, so an empty file is explained. */
 export function emptyTranscriptNote(document: ExportDocument): string | null {
   if (document.segments.length > 0 || document.gaps.length > 0) return null;
