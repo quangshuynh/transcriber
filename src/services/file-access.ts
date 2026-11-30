@@ -22,8 +22,14 @@ export function supportsFileHandles(): boolean {
   return openFilePicker() !== null;
 }
 
+/** Settles the picker that is open, if any. */
+let settleOpenPicker: ((file: File | null) => void) | null = null;
+
 /** Opens the system file picker for one file. Resolves null if the user cancels. */
 export function pickFile(): Promise<File | null> {
+  // Only one picker can be open. Browsers without the "cancel" event never report that an
+  // earlier one was dismissed, so it is settled now instead of waiting forever.
+  settleOpenPicker?.(null);
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -35,8 +41,10 @@ export function pickFile(): Promise<File | null> {
     const finish = (file: File | null) => {
       clearTimeout(cancelTimer);
       input.remove();
+      if (settleOpenPicker === finish) settleOpenPicker = null;
       resolve(file);
     };
+    settleOpenPicker = finish;
     input.addEventListener('change', () => finish(input.files?.[0] ?? null), { once: true });
     // Firefox can report the dialog closing just before the selection arrives (it does under
     // test automation), so a cancel only counts if no file follows within a moment.
