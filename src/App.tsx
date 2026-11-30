@@ -94,10 +94,13 @@ export function App() {
     };
   }, [restoreItems]);
 
-  const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'continue') => {
+  // Every way of restarting work first makes sure the original file is available and verified
+  // (jobs recovered or reopened from history have none until it is selected again).
+  const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'continue' | 'retry') => {
     if (!(await ensureFile(item))) return;
     if (mode === 'resume') transcriptionController.resume(item.id);
-    else transcriptionController.continueJob(item.id);
+    else if (mode === 'continue') transcriptionController.continueJob(item.id);
+    else transcriptionController.retryFailed(item.id);
   }, []);
   const busy = items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
   const startable = items.filter((item) => isItemReady(item) && item.job.status === 'idle');
@@ -325,7 +328,7 @@ export function App() {
                     announce('Transcription cancelled.');
                   }}
                   onContinue={() => void resumeItem(shownItem, 'continue')}
-                  onRetryFailed={() => transcriptionController.retryFailed(shownItem.id)}
+                  onRetryFailed={() => void resumeItem(shownItem, 'retry')}
                   onStartOver={() => {
                     const id = shownItem.id;
                     const startOver = () => {
@@ -391,6 +394,7 @@ export function App() {
           busyModelId={
             engine.status === 'loading' || engine.status === 'warming-up' ? engine.modelId : null
           }
+          locked={busy}
           onDownload={loadModel}
           refreshKey={engine.status}
         />

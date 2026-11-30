@@ -9,11 +9,13 @@ import type { TranscriptGap } from '../lib/transcript/types';
 import { sanitizeDisplayName } from '../lib/text/sanitize';
 import { addSilentRange, createJobState, type JobState } from '../state/job';
 import { isItemReady } from '../state/selectors';
+import { modelSupportsLanguage } from '../lib/whisper/languages';
 import type { Settings } from '../state/settings';
 import { useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
 import { effectiveModelId, getEngineManager } from './engine';
 import { ExtractionClient } from './extraction-client';
+import { holdJobLock } from './job-locks';
 import { persistence } from './persistence';
 
 /** What a queued job should do when it starts. */
@@ -28,6 +30,8 @@ interface ActiveRun {
   activeBeforeMs: number;
   /** Pause was requested before the window runner existed (model still loading, file opening). */
   pauseRequested: boolean;
+  /** The gap being retried; it shrinks as its windows are transcribed. */
+  retrying: TranscriptGap | null;
 }
 
 const EVENT_FOR_OUTCOME: Record<RunOutcome['status'], JobEvent> = {
@@ -143,6 +147,11 @@ export class TranscriptionController {
     if (tryTransition(item.job.status, 'reset') === item.job.status) return;
     this.modes.delete(itemId);
     useAppStore.getState().updateJob(itemId, () => createJobState(trackDuration(item)));
+    // Undo must not bring back edits of the transcript that was just deleted.
+    useAppStore.setState((state) => {
+      const { [itemId]: _removed, ...rest } = state.editHistory;
+      return { editHistory: rest };
+    });
     void persistence.remove(itemId);
   }
 
@@ -210,6 +219,7 @@ export class TranscriptionController {
       runStartedAt: performance.now(),
       activeBeforeMs: item.job.progress.activeMs,
       pauseRequested: false,
+      retrying: null,
     };
     this.active = active;
     const settings = store.settings;
@@ -232,10 +242,14 @@ export class TranscriptionController {
       },
     });
 
+    // Other tabs can see that this job is running and must not offer to recover it.
+    const releaseLock = holdJobLock(itemId);
     try {
       const device = await getEngineManager().ensure(modelId, settings.device, caps);
       if (this.active?.token !== token) return;
       const promptTokens = await getEngineManager().encodePrompt(settings.initialPrompt);
+      // Cancelled while the prompt was prepared: nothing may be stored as running.
+      if (this.active?.token !== token) return;
       this.transitionRun(itemId, token, 'start', { device });
       const started = findItem(itemId);
       if (started) await persistence.startJob(started, modelId);
@@ -257,6 +271,7 @@ export class TranscriptionController {
         announce(`${sanitizeDisplayName(item.name)} failed: ${classified.message}`, 'assertive');
       }
     } finally {
+      releaseLock();
       active.extraction?.close();
       if (this.active?.itemId === itemId) this.active = null;
     }
@@ -281,7 +296,12 @@ export class TranscriptionController {
         durationSec: range.durationSec,
         startSec: range.startSec,
         ...(range.endSec !== undefined ? { endSec: range.endSec } : {}),
-        language: settings.language === 'auto' ? null : settings.language,
+        // A language this model has no token for (Cantonese below large-v3) is detected instead.
+        language:
+          settings.language === 'auto' ||
+          !modelSupportsLanguage(job?.modelId ?? '', settings.language)
+            ? null
+            : settings.language,
         detectLanguagePerWindow: settings.language === 'auto' && settings.detectLanguagePerWindow,
         task: settings.task,
         promptTokens,
@@ -369,10 +389,12 @@ export class TranscriptionController {
     if (!item) return;
     for (const gap of retryableGaps(item.job.gaps)) {
       if (this.active?.token !== token) return;
-      // Remove the gap first; the runner reports it again if it still fails.
-      this.update(itemId, token, (job) => ({ ...job, gaps: job.gaps.filter((g) => g !== gap) }));
+      // The gap stays in the transcript until its audio has been transcribed: each finished
+      // window moves its start forward (see applyWindow), and windows that fail again are
+      // reported as new gaps. Pausing, cancelling, or a missing file therefore never loses it.
       const extraction = await this.openExtraction(itemId, token, gap.start, gap.end);
       if (!extraction || !this.active) return;
+      this.active.retrying = gap;
       const runner = this.makeRunner(itemId, token, extraction, settings, caps, promptTokens, {
         startSec: gap.start,
         endSec: gap.end,
@@ -382,7 +404,9 @@ export class TranscriptionController {
       if (this.active.pauseRequested) runner.pause();
       const outcome = await runner.run();
       extraction.close();
+      if (this.active?.token !== token) return;
       this.active.extraction = null;
+      this.active.retrying = null;
       if (outcome.status === 'cancelled' || outcome.status === 'paused') {
         this.finishRun(itemId, token, outcome, item);
         return;
@@ -409,7 +433,13 @@ export class TranscriptionController {
     if (!active || active.token !== token) return;
     const paused = outcome.status === 'paused';
     const retrying = outcome.processedSec < (findItem(itemId)?.job.progress.processedSec ?? 0);
-    this.transitionRun(itemId, token, EVENT_FOR_OUTCOME[outcome.status], {
+    // Parts that failed in earlier runs (before a pause, crash, or Continue) still count.
+    const hasGaps = (findItem(itemId)?.job.gaps.length ?? 0) > 0;
+    const event =
+      outcome.status === 'completed' && hasGaps
+        ? EVENT_FOR_OUTCOME.incomplete
+        : EVENT_FOR_OUTCOME[outcome.status];
+    this.transitionRun(itemId, token, event, {
       partial: null,
       note: null,
       finishedAt: paused ? null : Date.now(),
@@ -443,9 +473,13 @@ export class TranscriptionController {
     const active = this.active;
     if (!active || active.itemId !== itemId || active.token !== token) return;
     const activeMs = active.activeBeforeMs + (performance.now() - active.runStartedAt);
+    const retrying = active.retrying;
+    const device = getEngineManager().device;
     this.update(itemId, token, (job) => ({
       ...job,
       segments: insertSegments(job.segments, report.segments),
+      gaps: retrying ? shrinkGap(job.gaps, retrying, report.processedSec) : job.gaps,
+      device: device ?? job.device,
       partial: null,
       note: null,
       language: report.language ?? job.language,
@@ -469,6 +503,23 @@ export class TranscriptionController {
     const job = findItem(itemId)?.job;
     if (job) await persistence.saveWindow(itemId, report.segments, job);
   }
+}
+
+/**
+ * Moves the start of a gap being retried to where transcription has reached, removing it once
+ * nothing is left. The gap is identified by its end and kind, since its start changes.
+ */
+export function shrinkGap(
+  gaps: readonly TranscriptGap[],
+  retrying: TranscriptGap,
+  reachedSec: number,
+): TranscriptGap[] {
+  return gaps.flatMap((gap) => {
+    const same =
+      gap.end === retrying.end && gap.kind === retrying.kind && gap.start >= retrying.start;
+    if (!same || reachedSec <= gap.start) return [gap];
+    return reachedSec >= gap.end - 0.05 ? [] : [{ ...gap, start: reachedSec }];
+  });
 }
 
 export const transcriptionController = new TranscriptionController();

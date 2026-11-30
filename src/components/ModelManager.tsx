@@ -18,8 +18,10 @@ import {
 interface ModelManagerProps {
   capabilities: Capabilities | null;
   devicePreference: DevicePreference;
-  /** Model currently in use by a running job; it cannot be removed. */
+  /** Model currently loading. */
   busyModelId: ModelId | null;
+  /** A transcription is running: models cannot be downloaded or removed until it ends. */
+  locked: boolean;
   onDownload: (modelId: ModelId) => void;
   /** Changes whenever a download finishes, so usage is re-read. */
   refreshKey: unknown;
@@ -29,6 +31,7 @@ export function ModelManager({
   capabilities,
   devicePreference,
   busyModelId,
+  locked,
   onDownload,
   refreshKey,
 }: ModelManagerProps) {
@@ -64,6 +67,11 @@ export function ModelManager({
         Models download once from Hugging Face and stay in this browser, so later transcriptions
         work offline. Your audio is never sent anywhere.
       </p>
+      {locked ? (
+        <p className="field-hint" role="status">
+          Models can be downloaded or removed once the current transcription has finished.
+        </p>
+      ) : null}
       {estimate && estimate.quota !== null && estimate.usage !== null ? (
         <p className="field-hint" data-testid="storage-usage">
           This site is using {formatBytes(estimate.usage)} of the {formatBytes(estimate.quota)} the
@@ -98,7 +106,7 @@ export function ModelManager({
                 <button
                   type="button"
                   className="button button--small"
-                  disabled={busyModelId === preset.id}
+                  disabled={locked || busyModelId === preset.id}
                   onClick={async () => {
                     await removeModel(preset.id);
                     announce(`${preset.name} removed from this browser.`);
@@ -112,7 +120,7 @@ export function ModelManager({
                 <button
                   type="button"
                   className="button button--small"
-                  disabled={!capabilities || busyModelId !== null}
+                  disabled={locked || !capabilities || busyModelId !== null}
                   onClick={() => onDownload(preset.id)}
                 >
                   <Download size={14} aria-hidden="true" />

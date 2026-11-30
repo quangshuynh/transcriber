@@ -88,6 +88,7 @@ vi.mocked(ExtractionClient.open).mockImplementation(async (...args) => {
 });
 
 const { TranscriptionController } = await import('./transcription-controller');
+const { persistence } = await import('./persistence');
 
 // ---- Helpers ----------------------------------------------------------------------------------
 
@@ -300,6 +301,100 @@ describe('TranscriptionController', () => {
       'window at 30',
       'window at 60',
     ]);
+  });
+
+  it('keeps a retried gap until its audio is transcribed, even when paused', async () => {
+    const controller = new TranscriptionController();
+    const base = createJobState(RECORDING_SEC);
+    const failed = item('a');
+    failed.job = {
+      ...base,
+      status: 'incomplete',
+      gaps: [{ start: 0, end: 90, kind: 'failed', reason: 'model error' }],
+      progress: { ...base.progress, processedSec: 90, totalSec: 90 },
+    };
+    useAppStore.setState({ items: [failed] });
+    let windows = 0;
+    transcribeImpl = async (pcm, startSec) => {
+      windows += 1;
+      if (windows === 1) controller.pause('a');
+      return okEngine(pcm, startSec);
+    };
+    controller.retryFailed('a');
+    await waitFor(() => job('a').status === 'paused');
+    // One window was transcribed; the rest of the gap is still recorded as missing.
+    expect(job('a').segments.map((segment) => segment.text)).toEqual(['window at 0']);
+    expect(job('a').gaps).toMatchObject([{ start: 30, end: 90, kind: 'failed' }]);
+
+    transcribeImpl = okEngine;
+    controller.resume('a');
+    await waitFor(() => job('a').status === 'completed');
+    expect(job('a').gaps).toEqual([]);
+    expect(job('a').segments.map((segment) => segment.text)).toEqual([
+      'window at 0',
+      'window at 30',
+      'window at 60',
+    ]);
+  });
+
+  it('keeps the gap when a retry is cancelled', async () => {
+    const controller = new TranscriptionController();
+    const base = createJobState(RECORDING_SEC);
+    const failed = item('a');
+    failed.job = {
+      ...base,
+      status: 'incomplete',
+      gaps: [{ start: 30, end: 60, kind: 'failed', reason: 'model error' }],
+      progress: { ...base.progress, processedSec: 90, totalSec: 90 },
+    };
+    useAppStore.setState({ items: [failed] });
+    transcribeImpl = () => new Promise(() => undefined);
+    controller.retryFailed('a');
+    await waitFor(() => engine.transcribe.mock.calls.length === 1);
+    controller.cancel('a');
+    expect(job('a').status).toBe('cancelled');
+    expect(job('a').gaps).toMatchObject([{ start: 30, end: 60 }]);
+  });
+
+  it('does not call a job complete while parts from an earlier run are missing', async () => {
+    const controller = new TranscriptionController();
+    let paused = false;
+    transcribeImpl = async (pcm, startSec) => {
+      if (startSec === 30) {
+        if (!paused) {
+          paused = true;
+          controller.pause('a');
+        }
+        throw Object.assign(new Error('bad output'), { code: 'malformed-result' });
+      }
+      return okEngine(pcm, startSec);
+    };
+    useAppStore.setState({ items: [item('a')] });
+    controller.start();
+    await waitFor(() => job('a').status === 'paused');
+    expect(job('a').gaps).toMatchObject([{ start: 30, end: 60 }]);
+    controller.resume('a');
+    await waitFor(() => !['queued', 'preparing', 'running'].includes(job('a').status));
+    expect(job('a').status).toBe('incomplete');
+    expect(job('a').gaps).toMatchObject([{ start: 30, end: 60 }]);
+  });
+
+  it('stores nothing as running when cancelled while the prompt is prepared', async () => {
+    const controller = new TranscriptionController();
+    const startJob = vi.spyOn(persistence, 'startJob');
+    let releasePrompt: () => void = () => undefined;
+    engine.encodePrompt.mockImplementationOnce(
+      () => new Promise((resolve) => (releasePrompt = () => resolve([]))),
+    );
+    useAppStore.setState({ items: [item('a')] });
+    controller.start();
+    await waitFor(() => engine.encodePrompt.mock.calls.length > 0);
+    controller.cancel('a');
+    releasePrompt();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(job('a').status).toBe('cancelled');
+    expect(startJob).not.toHaveBeenCalled();
+    startJob.mockRestore();
   });
 
   it('starts over from a clean state', async () => {
