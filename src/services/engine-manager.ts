@@ -118,8 +118,8 @@ export class EngineManager {
     caps: Capabilities,
     hooks: { signal?: AbortSignal; onPartial?: (text: string) => void } = {},
   ): Promise<EngineWindowResult> {
-    // Requests to the model never overlap: a window that was just cancelled may still be
-    // finishing in the worker. The slot is taken before waiting, so calls queue in order.
+    // Windows are sent one at a time and in order: the slot is taken before waiting. A window
+    // that was just cancelled may still be finishing in the worker, which queues the next one.
     const previous = this.inFlight;
     let finished: () => void = () => undefined;
     this.inFlight = new Promise<void>((resolve) => {
