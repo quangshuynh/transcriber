@@ -8,6 +8,7 @@ import {
   Tensor,
   WhisperForConditionalGeneration,
   WhisperTimeStampLogitsProcessor,
+  env,
 } from '@huggingface/transformers';
 import type { DtypeConfig } from '../lib/models/registry';
 import { CancelledError } from '../lib/workers/protocol';
@@ -331,6 +332,11 @@ export class WhisperEngine {
         ...(typeof record.total === 'number' ? { total: record.total } : {}),
       });
     };
+    // Some lookups inside Transformers.js ignore the requested revision and use the default
+    // branch: the tokenizer file check asks for "main" and bypasses the cache for it, which also
+    // made a downloaded model fail to load offline. Putting the pinned commit in the path template
+    // sends every request to the pinned files, which are the ones in the browser cache.
+    env.remotePathTemplate = `{model}/resolve/${encodeURIComponent(options.revision)}/`;
     const common = { revision: options.revision, progress_callback };
     const [tokenizer, processor, model] = await Promise.all([
       AutoTokenizer.from_pretrained(options.repo, common),
