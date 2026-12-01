@@ -42,13 +42,17 @@ const TINY_CPU_FILES = [
   'onnx/decoder_model_merged_quantized.onnx',
 ].flatMap((file) => (`${file}_data` in tiny.files ? [file, `${file}_data`] : [file]));
 
+/** The GPU variant (16-bit encoder, 4-bit decoder), for the opt-in GPU project (E2E_GPU=1). */
+const TINY_GPU_FILES = ['onnx/encoder_model_fp16.onnx', 'onnx/decoder_model_merged_q4f16.onnx'];
+
 function cachedPath(repo: string, revision: string, file: string): string {
   return join(CACHE_DIR, repo, revision, ...file.split('/'));
 }
 
 /** Downloads any missing model file, checking each against the size in the manifest. */
 export async function ensureModelFiles(): Promise<void> {
-  for (const file of TINY_CPU_FILES) {
+  const files = process.env.E2E_GPU ? [...TINY_CPU_FILES, ...TINY_GPU_FILES] : TINY_CPU_FILES;
+  for (const file of files) {
     const target = cachedPath(TINY_REPO, tiny!.revision, file);
     const expected = tiny!.files[file];
     if (existsSync(target) && (expected === undefined || statSync(target).size === expected)) {
