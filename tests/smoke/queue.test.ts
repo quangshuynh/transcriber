@@ -181,7 +181,12 @@ describe('the queue with a real model', () => {
       console.log(`${item.name}: ${text}`);
       expect(item.job.status).toBe('completed');
       expect(item.job.gaps).toEqual([]);
-      expect(text).toContain('ask not what your country can do for you');
+      // The speech of this recording, not another's. Whisper Tiny's exact wording differs between
+      // machines (on Linux it hears "asked not what are your country"), so only the phrases it
+      // always gets right are checked, as in real-model.test.ts.
+      expect(text).toContain('my fellow americans');
+      expect(text).toContain('your country');
+      expect(text).toContain('can do for');
       // Whisper Tiny can merge a repeated sentence into one segment, never invent more.
       const openings = text.split('fellow americans').length - 1;
       expect(openings).toBeGreaterThanOrEqual(Math.max(1, index));
