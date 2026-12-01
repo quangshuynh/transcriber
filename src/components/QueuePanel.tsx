@@ -264,7 +264,7 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
   return (
     <div className="queue-summary" data-testid="queue-summary">
       {queue.lastRun && queue.status === 'idle' ? (
-        <p className="queue-summary__finished" data-testid="queue-finished" role="status">
+        <p className="queue-summary__finished" data-testid="queue-finished">
           <CircleCheck size={16} aria-hidden="true" />
           <span>{describeRun(queue.lastRun)}</span>
         </p>
@@ -634,7 +634,7 @@ function QueueRowActions({
         key="retry"
         type="button"
         className="button button--small"
-        aria-label={`${label} of ${name}`.replace('Retry of', 'Retry')}
+        aria-label={available.retryFailedParts ? `Retry failed parts of ${name}` : `Retry ${name}`}
         onClick={() => actions.onRetry(item.id)}
       >
         <RotateCcw size={14} aria-hidden="true" />
