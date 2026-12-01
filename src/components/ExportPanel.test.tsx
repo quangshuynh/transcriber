@@ -8,7 +8,21 @@ import { createJobState, type JobState } from '../state/job';
 import { DEFAULT_SETTINGS } from '../state/settings';
 import { useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
+import type * as Export from '../lib/export';
 import { ExportPanel } from './ExportPanel';
+
+/** Counts how often the whole export is built (the real builder still does the work). */
+const builds = vi.hoisted(() => ({ count: 0 }));
+vi.mock('../lib/export', async (importOriginal) => {
+  const actual = await importOriginal<typeof Export>();
+  return {
+    ...actual,
+    exportTranscript: (...args: Parameters<typeof actual.exportTranscript>) => {
+      builds.count += 1;
+      return actual.exportTranscript(...args);
+    },
+  };
+});
 
 const SEGMENTS: TranscriptSegment[] = [
   { id: 's1', start: 0, end: 5, text: "Welcome to today's video." },
@@ -176,5 +190,28 @@ describe('ExportPanel', () => {
     const entries = unzipSync(new Uint8Array(await saved[0]!.blob.arrayBuffer()));
     expect(Object.keys(entries).sort()).toEqual(['interview.md', 'my-video.md']);
     expect(strFromU8(entries['interview.md']!)).toContain('# interview');
+  });
+
+  it('does not rebuild the export while only the text being decoded changes', () => {
+    const working = makeItem({ status: 'transcribing' });
+    const decoding = (text: string) => ({
+      ...working,
+      job: { ...working.job, partial: { text, startSec: 21 } },
+    });
+    const { rerender } = render(<ExportPanel item={working} completedItems={[]} />);
+    const before = builds.count;
+    // The model reports the words it is decoding several times a second.
+    for (const text of ['And', 'And here', 'And here is']) {
+      rerender(<ExportPanel item={decoding(text)} completedItems={[]} />);
+    }
+    expect(builds.count).toBe(before);
+
+    // A finished part of the recording does change what is exported.
+    const segments = [...SEGMENTS, { id: 's3', start: 21, end: 25, text: 'And here is more.' }];
+    rerender(
+      <ExportPanel item={{ ...working, job: { ...working.job, segments } }} completedItems={[]} />,
+    );
+    expect(builds.count).toBeGreaterThan(before);
+    expect(screen.getByTestId('export-preview')).toHaveTextContent('And here is more.');
   });
 });

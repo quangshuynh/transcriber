@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TriangleExclamationPoint } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { Announcer } from './components/Announcer';
 import { ConfirmDialog, type Confirmation } from './components/ConfirmDialog';
 import { Dialog } from './components/Dialog';
@@ -157,6 +158,10 @@ export function App() {
   const device = capabilities ? effectiveDevice(settings, capabilities) : null;
   const cacheStatus = useModelCacheStatus(modelId, device, capabilities, engine.status);
   const queue = useAppStore((state) => state.queue);
+  // The same array until a file completes or leaves, so the export panel is not re-rendered.
+  const completedItems = useAppStore(
+    useShallow((state) => state.items.filter((item) => item.job.status === 'completed')),
+  );
 
   // Read the latest state when used, so these stay the same object and unchanged queue rows
   // do not re-render on every update.
@@ -537,7 +542,7 @@ export function App() {
               <ExportPanel
                 key={`export-${shownItem.id}`}
                 item={shownItem}
-                completedItems={items.filter((item) => item.job.status === 'completed')}
+                completedItems={completedItems}
               />
             ) : null}
           </>

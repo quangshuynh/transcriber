@@ -7,7 +7,20 @@ import type { MediaInfo } from '../lib/media/types';
 import { createJobState, type JobState, type JobStatus } from '../state/job';
 import { INITIAL_QUEUE_STATE, type QueueState } from '../state/queue';
 import type { QueueItem } from '../state/types';
+import type * as Bytes from '../lib/format/bytes';
 import { QueuePanel, type QueueActions } from './QueuePanel';
+
+/** Every row shows its file's size once per render: counting the calls counts row renders. */
+const sizes = vi.hoisted(() => ({ formatted: 0 }));
+vi.mock('../lib/format/bytes', async (importOriginal) => {
+  const actual = await importOriginal<typeof Bytes>();
+  return {
+    formatBytes: (bytes: number) => {
+      sizes.formatted += 1;
+      return actual.formatBytes(bytes);
+    },
+  };
+});
 
 function info(durationSec: number): MediaInfo {
   return {
@@ -209,6 +222,38 @@ describe('queue rows', () => {
       }),
     ]);
     expect(row('unsaved.mp4')).toHaveTextContent('not saved in this browser');
+  });
+});
+
+describe('rendering', () => {
+  it('re-renders only the row of the file that changed', () => {
+    const handlers = actions();
+    const items = [
+      file('a.mp4', 'completed', 60),
+      file('b.mp4', 'transcribing', 60),
+      file('c.mp4', 'waiting', 60),
+    ];
+    const view = (next: QueueItem[]) => (
+      <QueuePanel
+        items={next}
+        queue={{ ...INITIAL_QUEUE_STATE, status: 'running' }}
+        selectedItemId="a.mp4"
+        actions={handlers}
+      />
+    );
+    const { rerender } = render(view(items));
+    const before = sizes.formatted;
+    // The file being transcribed reports the words it is decoding, as it does several times a
+    // second: only its row has anything new to show.
+    const b = items[1]!;
+    rerender(
+      view([
+        items[0]!,
+        { ...b, job: { ...b.job, partial: { text: 'So', startSec: 0 } } },
+        items[2]!,
+      ]),
+    );
+    expect(sizes.formatted - before).toBe(1);
   });
 });
 

@@ -17,7 +17,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { announce } from '../lib/announcer';
 import { exportTranscript } from '../lib/export';
 import { addFilesButton, focusAfterRender, mainLandmark } from '../lib/focus';
@@ -108,24 +108,30 @@ function useNow(ticking: boolean): number {
 export function QueuePanel({ items, queue, selectedItemId, actions }: QueuePanelProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const settings = useAppStore((state) => state.settings);
-  if (items.length === 0) return null;
 
   // Removing a file removes the focused button; move focus to the file that took its place, the
-  // one before it, or the Add files button.
-  const removeAndKeepFocus = (id: string) => {
-    const index = items.findIndex((item) => item.id === id);
-    actions.onRemove(id);
-    focusAfterRender(
-      () => {
-        const buttons = listRef.current?.querySelectorAll<HTMLElement>(
-          '[data-remove]:not([disabled])',
-        );
-        return buttons?.[index] ?? buttons?.[index - 1] ?? null;
-      },
-      addFilesButton,
-      mainLandmark,
-    );
-  };
+  // one before it, or the Add files button. The row's position is looked up when it is removed,
+  // so this stays the same function and unchanged rows do not re-render.
+  const removeAndKeepFocus = useCallback(
+    (id: string) => {
+      const rows = [...(listRef.current?.querySelectorAll<HTMLElement>('[data-item-id]') ?? [])];
+      const index = rows.findIndex((row) => row.dataset.itemId === id);
+      actions.onRemove(id);
+      focusAfterRender(
+        () => {
+          const buttons = listRef.current?.querySelectorAll<HTMLElement>(
+            '[data-remove]:not([disabled])',
+          );
+          return buttons?.[index] ?? buttons?.[index - 1] ?? null;
+        },
+        addFilesButton,
+        mainLandmark,
+      );
+    },
+    [actions],
+  );
+
+  if (items.length === 0) return null;
   const completed = items.filter((item) => item.job.status === 'completed');
 
   return (
@@ -428,6 +434,7 @@ const QueueRow = memo(function QueueRow({
     <li
       className="queue-row"
       data-testid="queue-row"
+      data-item-id={item.id}
       data-selected={selected || undefined}
       data-status={status}
       aria-current={selected ? 'true' : undefined}
