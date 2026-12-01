@@ -376,6 +376,9 @@ describe('queue controls', () => {
     panel([file('a.mp4', 'waiting', 60)]);
     expect(screen.queryByRole('button', { name: 'Pause queue' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel queue' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Remove completed' })).toBeDisabled();
+    // Nothing is completed yet, so there is nothing to download or remove.
+    expect(screen.queryByRole('button', { name: 'Remove completed' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /as ZIP/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Clear queue' })).toBeEnabled();
   });
 });

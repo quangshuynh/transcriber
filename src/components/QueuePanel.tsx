@@ -142,32 +142,33 @@ export function QueuePanel({ items, queue, selectedItemId, actions }: QueuePanel
         </h2>
         <span className="section-heading__meta">{plural(items.length, 'file', 'files')}</span>
         <div className="section-heading__actions">
-          <button
-            type="button"
-            className="button button--small"
-            disabled={completed.length === 0}
-            onClick={() => {
-              saveZip(
-                completed.map((item) =>
-                  exportTranscript(itemDocument(item), 'md', exportOptionsFrom(settings)),
-                ),
-              );
-              announce(`Downloading ${plural(completed.length, 'transcript', 'transcripts')}.`);
-            }}
-          >
-            <FileArchive size={14} aria-hidden="true" />
-            {completed.length > 0
-              ? `Download ${plural(completed.length, 'transcript', 'transcripts')} as ZIP`
-              : 'Download as ZIP'}
-          </button>
-          <button
-            type="button"
-            className="button button--small"
-            disabled={completed.length === 0}
-            onClick={actions.onRemoveCompleted}
-          >
-            Remove completed
-          </button>
+          {/* Shown once there is a completed transcript to act on. */}
+          {completed.length > 0 ? (
+            <>
+              <button
+                type="button"
+                className="button button--small"
+                onClick={() => {
+                  saveZip(
+                    completed.map((item) =>
+                      exportTranscript(itemDocument(item), 'md', exportOptionsFrom(settings)),
+                    ),
+                  );
+                  announce(`Downloading ${plural(completed.length, 'transcript', 'transcripts')}.`);
+                }}
+              >
+                <FileArchive size={14} aria-hidden="true" />
+                {`Download ${plural(completed.length, 'transcript', 'transcripts')} as ZIP`}
+              </button>
+              <button
+                type="button"
+                className="button button--small"
+                onClick={actions.onRemoveCompleted}
+              >
+                Remove completed
+              </button>
+            </>
+          ) : null}
           <button
             type="button"
             className="button button--small"
