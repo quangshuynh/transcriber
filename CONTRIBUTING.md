@@ -44,6 +44,15 @@ The first end-to-end run needs Playwright's browser (`npm run test:e2e:install`)
 the Whisper Tiny files (about 40 MB) into `.cache/e2e-models`. Set `E2E_BROWSERS=all` to also
 run the tests in Firefox and WebKit (after `npx playwright install firefox webkit`).
 
+Two more end-to-end runs are available on request, because they need more than CI has:
+
+- `E2E_LONG_MEDIA="first.mp4;second.mp4;…"` queues long recordings of your choice, transcribes them
+  with the real model after a single click, and logs how long each took and how soon the next one
+  started (`npx playwright test queue-long`). `node scripts/make-long-fixture.mjs` and
+  `node bench/make-speech-recording.mjs` generate long test recordings.
+- `E2E_GPU=1` runs the queue tests on the GPU in the installed Chrome with WebGPU, downloading the
+  GPU variant of Whisper Tiny (about 62 MB) once.
+
 ## Project layout
 
 ```text

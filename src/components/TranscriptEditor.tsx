@@ -21,6 +21,7 @@ import type { TranscriptSegment } from '../lib/transcript/types';
 import { useObjectUrl } from '../hooks/useObjectUrl';
 import { persistence } from '../services/persistence';
 import { useAppStore } from '../state/store';
+import { ACTIVE_STATUSES } from '../state/job';
 import type { QueueItem } from '../state/types';
 
 interface TranscriptEditorProps {
@@ -34,7 +35,9 @@ const SAVE_DELAY_MS = 600;
  * viewport are rendered, so recordings with thousands of segments stay responsive. Edits are
  * stored per segment id, so new segments arriving during transcription never overwrite them.
  */
-export function TranscriptEditor({ item }: TranscriptEditorProps) {
+// Memoized: the page re-renders on every queue update, and this item is often not the one
+// that changed.
+export const TranscriptEditor = memo(function TranscriptEditor({ item }: TranscriptEditorProps) {
   const job = item.job;
   const segments = job.segments;
   const edits = job.edits;
@@ -80,7 +83,6 @@ export function TranscriptEditor({ item }: TranscriptEditorProps) {
   const rowCount = segments.length + (job.partial?.text.trim() ? 1 : 0);
   // TanStack Virtual returns non-memoizable functions; this project does not use the React
   // Compiler, so the hook is used as documented.
-  // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollRef.current,
@@ -376,7 +378,7 @@ export function TranscriptEditor({ item }: TranscriptEditorProps) {
       >
         {rowCount === 0 ? (
           <p className="field-hint">
-            {job.status === 'running' || job.status === 'preparing'
+            {ACTIVE_STATUSES.includes(job.status)
               ? 'The transcript appears here as each part of the recording is processed.'
               : 'No speech has been transcribed yet.'}
           </p>
@@ -432,7 +434,7 @@ export function TranscriptEditor({ item }: TranscriptEditorProps) {
       </div>
     </div>
   );
-}
+});
 
 interface EditorRowProps {
   segment: TranscriptSegment;

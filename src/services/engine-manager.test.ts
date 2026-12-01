@@ -114,6 +114,19 @@ describe('EngineManager', () => {
     expect(loading?.download?.total).toBeGreaterThan(1e7);
   });
 
+  it('tells whether a job has to wait for its model to load', async () => {
+    const fake = fakeFactory({ failTranscribeWith: new Error('GPUDevice lost') });
+    const manager = new EngineManager(fake.create, vi.fn());
+    expect(manager.needsLoad('tiny', 'auto', GPU_CAPS)).toBe(true);
+    await manager.ensure('tiny', 'auto', GPU_CAPS);
+    expect(manager.needsLoad('tiny', 'auto', GPU_CAPS)).toBe(false);
+    expect(manager.needsLoad('base', 'auto', GPU_CAPS)).toBe(true);
+    expect(manager.needsLoad('tiny', 'wasm', GPU_CAPS)).toBe(true);
+    // After the GPU is lost the model runs on the CPU, which later jobs reuse.
+    await manager.transcribe(new Float32Array(16000), WINDOW_OPTIONS, GPU_CAPS);
+    expect(manager.needsLoad('tiny', 'auto', GPU_CAPS)).toBe(false);
+  });
+
   it('falls back to the CPU when the GPU cannot load the model', async () => {
     const fake = fakeFactory({ failLoadOn: 'webgpu' });
     const manager = new EngineManager(fake.create, vi.fn());

@@ -1,11 +1,28 @@
 import { buildExportDocument, type ExportDocument } from '../lib/export/document';
 import { zipTranscripts, type ExportFile, type ExportOptions } from '../lib/export';
 import { getPreset } from '../lib/models/registry';
+import type { JobProgress, JobState } from '../state/job';
 import type { Settings } from '../state/settings';
 import type { QueueItem } from '../state/types';
 
+/** Everything an export is made from. The text still being decoded (`partial`) is not. */
+export type ExportSource = Pick<QueueItem, 'name' | 'probe'> & {
+  job: Pick<
+    JobState,
+    | 'segments'
+    | 'edits'
+    | 'gaps'
+    | 'status'
+    | 'language'
+    | 'task'
+    | 'modelId'
+    | 'startedAt'
+    | 'finishedAt'
+  > & { progress: Pick<JobProgress, 'processedSec' | 'totalSec'> };
+};
+
 /** The canonical export document for a queue item, from its segments, edits, and gaps. */
-export function itemDocument(item: QueueItem, useOriginal = false): ExportDocument {
+export function itemDocument(item: ExportSource, useOriginal = false): ExportDocument {
   const job = item.job;
   const info = item.probe.status === 'ready' ? item.probe.info : null;
   return buildExportDocument({

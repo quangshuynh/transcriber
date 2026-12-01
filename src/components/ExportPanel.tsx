@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { memo, useDeferredValue, useMemo, useState } from 'react';
 import { Check, Copy, Download, FileArchive, TriangleExclamationPoint } from 'lucide-react';
 import { exportTranscript, FORMAT_LABELS, type ExportFormat } from '../lib/export';
 import { reachedEnd, type ExportDocument } from '../lib/export/document';
@@ -17,6 +17,7 @@ import { ACTIVE_STATUSES, FINISHED_STATUSES } from '../state/job';
 import { EXPORT_FORMATS, TIMESTAMP_INTERVALS } from '../state/settings';
 import { useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
+import { useItemDocument } from '../hooks/useItemDocument';
 import { SegmentedControl } from './SegmentedControl';
 
 interface ExportPanelProps {
@@ -61,7 +62,9 @@ function partialNotice(item: QueueItem, document: ExportDocument): string {
  * Download, copy, and preview of the shown transcript. Every format is generated from the same
  * canonical document (segments + edits + gaps), so they always agree with each other.
  */
-export function ExportPanel({ item, completedItems }: ExportPanelProps) {
+// Memoized: the page re-renders on every queue update, and this item is often not the one
+// that changed.
+export const ExportPanel = memo(function ExportPanel({ item, completedItems }: ExportPanelProps) {
   const settings = useAppStore((state) => state.settings);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const [useOriginal, setUseOriginal] = useState(false);
@@ -75,7 +78,7 @@ export function ExportPanel({ item, completedItems }: ExportPanelProps) {
 
   // The preview may lag a moment behind typing in the editor; downloads never do.
   const deferredItem = useDeferredValue(item);
-  const document = useMemo(() => itemDocument(deferredItem, original), [deferredItem, original]);
+  const document = useItemDocument(deferredItem, original);
   const file = useMemo(
     () => exportTranscript(document, format, options),
     [document, format, options],
@@ -301,7 +304,7 @@ export function ExportPanel({ item, completedItems }: ExportPanelProps) {
       ) : null}
     </section>
   );
-}
+});
 
 function MarkdownPreview({ blocks }: { blocks: readonly PreviewBlock[] }) {
   return (

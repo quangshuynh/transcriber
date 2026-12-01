@@ -17,6 +17,7 @@ import type { EngineState } from '../services/engine-manager';
 import { INITIAL_ENGINE_STATE } from '../services/engine-manager';
 import { loadSettings, saveSettings, type Settings } from './settings';
 import { createJobState, type JobState } from './job';
+import { INITIAL_QUEUE_STATE, type QueueState } from './queue';
 import type { QueueItem } from './types';
 
 export interface AddFilesSummary {
@@ -26,6 +27,9 @@ export interface AddFilesSummary {
 
 export interface AppState {
   items: QueueItem[];
+  /** Whether the queue is running, paused, or stopping, and how long it has worked. */
+  queue: QueueState;
+  updateQueue: (update: (queue: QueueState) => QueueState) => void;
   settings: Settings;
   /** Detected browser capabilities; null until detection finishes. */
   capabilities: Capabilities | null;
@@ -77,6 +81,8 @@ const storage = typeof localStorage === 'undefined' ? undefined : localStorage;
 
 export const useAppStore = create<AppState>()((set, get) => ({
   items: [],
+  queue: INITIAL_QUEUE_STATE,
+  updateQueue: (update) => set((state) => ({ queue: update(state.queue) })),
   settings: loadSettings(storage),
   capabilities: null,
   engine: INITIAL_ENGINE_STATE,

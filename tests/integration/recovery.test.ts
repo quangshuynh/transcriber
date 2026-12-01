@@ -114,7 +114,7 @@ describe('crash recovery', () => {
     const [interrupted] = await markInterruptedJobs(db);
     expect(interrupted?.id).toBe('job');
     const item = recordToItem(interrupted!, await loadSegments(db, 'job'), true);
-    expect(item.job.status).toBe('paused');
+    expect(item.job.status).toBe('interrupted');
     expect(item.file).toBeNull();
     expect(item.job.segments.length).toBeGreaterThan(0);
     expect(item.job.progress.processedSec).toBe(stored?.processedSec);

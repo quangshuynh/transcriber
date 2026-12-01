@@ -8,7 +8,7 @@ const actions = {
   onPause: vi.fn(),
   onResume: vi.fn(),
   onCancel: vi.fn(),
-  onContinue: vi.fn(),
+  onRetry: vi.fn(),
   onRetryFailed: vi.fn(),
   onStartOver: vi.fn(),
 };
@@ -33,7 +33,7 @@ beforeEach(() => {
 
 describe('JobControls focus', () => {
   it('keeps focus on one button from Pause through Pausing to Resume', () => {
-    const { rerender } = render(view('running'));
+    const { rerender } = render(view('transcribing'));
     const button = screen.getByRole('button', { name: 'Pause' });
     button.focus();
 
@@ -47,25 +47,28 @@ describe('JobControls focus', () => {
     expect(button).toHaveTextContent('Resume');
   });
 
-  it('shows Pause while the job is starting, so focus never jumps to Cancel', () => {
-    const { rerender } = render(view('paused'));
-    const button = screen.getByRole('button', { name: 'Resume' });
+  it('keeps focus on one button from Retry while the job waits to Pause once it runs', () => {
+    const { rerender } = render(view('failed'));
+    const button = screen.getByRole('button', { name: 'Retry' });
     button.focus();
-    rerender(view('queued'));
+    rerender(view('waiting'));
     expect(document.activeElement).toBe(button);
     expect(button).toHaveTextContent('Pause');
     expect(button).toHaveAttribute('aria-disabled', 'true');
+    rerender(view('preparing'));
+    expect(document.activeElement).toBe(button);
+    expect(button).not.toHaveAttribute('aria-disabled');
   });
 
   it('moves focus to Continue, not another destructive control, after Cancel', () => {
-    const { rerender } = render(view('running'));
+    const { rerender } = render(view('transcribing'));
     screen.getByRole('button', { name: 'Cancel' }).focus();
     rerender(view('cancelled'));
     expect(document.activeElement).toHaveTextContent('Continue');
   });
 
   it('never lands on Start over when a job finishes while focused', () => {
-    const { rerender } = render(view('running'));
+    const { rerender } = render(view('transcribing'));
     screen.getByRole('button', { name: 'Pause' }).focus();
     rerender(view('completed'));
     expect(screen.getByRole('button', { name: 'Start over' })).not.toHaveFocus();

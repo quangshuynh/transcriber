@@ -1,45 +1,56 @@
 import { Pause, Play, RotateCcw, Square, StepForward } from 'lucide-react';
 import { mainLandmark, primaryAction } from '../lib/focus';
-import { availableControls } from '../lib/jobs/state-machine';
+import { jobActions } from '../lib/jobs/state-machine';
 import type { JobState } from '../state/job';
 import { retryableGaps } from '../services/transcription-controller';
 import { FocusKeeper } from './FocusKeeper';
 
-export interface JobActions {
+export interface JobActionHandlers {
+  /** Pauses the queue, which stops this job at its next window. */
   onPause: () => void;
   onResume: () => void;
   onCancel: () => void;
-  onContinue: () => void;
+  /** Puts a failed or cancelled job back in line. */
+  onRetry: () => void;
   onRetryFailed: () => void;
   onStartOver: () => void;
 }
 
-interface JobControlsProps extends JobActions {
+interface JobControlsProps extends JobActionHandlers {
   job: JobState;
   fileName: string;
 }
 
 /**
- * Controls for one job. Only actions that are valid in the current state are shown. Pause,
- * Pausing, Resume, and Continue share one button, so keyboard focus stays put as the job moves
- * between those states; when an action removes the button that was used, focus moves to the
- * next sensible control instead of the top of the page.
+ * Controls for the job shown in detail. Only actions that are valid in the current state are
+ * shown. Pause, Pausing, Resume, Retry, and Continue share one button, so keyboard focus stays
+ * put as the job moves between those states; when an action removes the button that was used,
+ * focus moves to the next sensible control instead of the top of the page.
  */
-export function JobControls({ job, fileName, ...actions }: JobControlsProps) {
-  const controls = availableControls(job.status, retryableGaps(job.gaps).length > 0);
+export function JobControls({ job, fileName, ...handlers }: JobControlsProps) {
+  const actions = jobActions(job.status, {
+    hasTranscript: job.segments.length > 0,
+    hasRetryableGaps: retryableGaps(job.gaps).length > 0,
+  });
 
-  // The first button never disappears while a job is active, so focus cannot jump to Cancel.
-  const starting = job.status === 'queued' || job.status === 'preparing';
-  const primary = controls.pause
-    ? { label: 'Pause', Icon: Pause, action: actions.onPause }
-    : job.status === 'pausing'
+  const status = job.status;
+  const canPause =
+    status === 'preparing' || status === 'loading-model' || status === 'transcribing';
+  const primary = canPause
+    ? { label: 'Pause', Icon: Pause, action: handlers.onPause }
+    : status === 'pausing'
       ? { label: 'Pausing…', Icon: Pause, action: null }
-      : starting
+      : // Waiting to start again, or saving: the button stays so focus does not jump.
+        status === 'waiting' || status === 'finalizing'
         ? { label: 'Pause', Icon: Pause, action: null }
-        : controls.resume
-          ? { label: 'Resume', Icon: Play, action: actions.onResume }
-          : controls.continue
-            ? { label: 'Continue', Icon: StepForward, action: actions.onContinue }
+        : actions.resume
+          ? { label: 'Resume', Icon: Play, action: handlers.onResume }
+          : actions.retry
+            ? {
+                label: status === 'failed' ? 'Retry' : 'Continue',
+                Icon: StepForward,
+                action: handlers.onRetry,
+              }
             : null;
 
   return (
@@ -47,10 +58,10 @@ export function JobControls({ job, fileName, ...actions }: JobControlsProps) {
       className="job-controls"
       role="group"
       aria-label={`Controls for ${fileName}`}
-      // Reset to Not started: continue at Transcribe. Otherwise stay at this job's title,
-      // which also announces its new status.
+      // Reset to waiting: continue at Transcribe. Otherwise stay at this job's title, which also
+      // announces its new status.
       fallback={() =>
-        (job.status === 'idle' ? primaryAction() : null) ??
+        (status === 'waiting' ? primaryAction() : null) ??
         document.getElementById('job-title') ??
         mainLandmark()
       }
@@ -66,29 +77,29 @@ export function JobControls({ job, fileName, ...actions }: JobControlsProps) {
           {primary.label}
         </button>
       ) : null}
-      {controls.retryFailed ? (
-        <button type="button" className="button button--small" onClick={actions.onRetryFailed}>
+      {actions.retryFailedParts ? (
+        <button type="button" className="button button--small" onClick={handlers.onRetryFailed}>
           <RotateCcw size={14} aria-hidden="true" />
           Retry failed parts
         </button>
       ) : null}
-      {controls.cancel ? (
+      {actions.cancel && status !== 'waiting' ? (
         <button
           type="button"
           className="button button--small button--danger"
           data-destructive
-          onClick={actions.onCancel}
+          onClick={handlers.onCancel}
         >
           <Square size={14} aria-hidden="true" />
           Cancel
         </button>
       ) : null}
-      {controls.startOver ? (
+      {actions.startOver ? (
         <button
           type="button"
           className="button button--small"
           data-destructive
-          onClick={actions.onStartOver}
+          onClick={handlers.onStartOver}
         >
           Start over
         </button>

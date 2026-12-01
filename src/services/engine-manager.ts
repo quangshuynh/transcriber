@@ -85,6 +85,17 @@ export class EngineManager {
     return this.state;
   }
 
+  /** The device a model would run on for this preference (the CPU once the GPU has failed). */
+  private targetDevice(preference: DevicePreference, caps: Capabilities): InferenceDevice {
+    return this.gpuLost ? 'wasm' : resolveDevice(preference, caps).device;
+  }
+
+  /** True when `ensure` would have to load (or download) the model first. */
+  needsLoad(modelId: ModelId, preference: DevicePreference, caps: Capabilities): boolean {
+    const device = this.targetDevice(preference, caps);
+    return !(this.loaded && this.loaded.modelId === modelId && this.loaded.device === device);
+  }
+
   /** Loads the model if it is not already loaded on a suitable device. */
   ensure(
     modelId: ModelId,
@@ -92,10 +103,8 @@ export class EngineManager {
     caps: Capabilities,
   ): Promise<InferenceDevice> {
     const choice = resolveDevice(preference, caps);
-    const device = this.gpuLost ? 'wasm' : choice.device;
-    if (this.loaded && this.loaded.modelId === modelId && this.loaded.device === device) {
-      return Promise.resolve(device);
-    }
+    const device = this.targetDevice(preference, caps);
+    if (!this.needsLoad(modelId, preference, caps)) return Promise.resolve(device);
     if (this.loading) return this.loading.then(() => this.ensure(modelId, preference, caps));
     this.loading = this.load(modelId, device, caps, choice.note).finally(() => {
       this.loading = null;

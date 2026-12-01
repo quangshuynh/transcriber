@@ -1,18 +1,44 @@
 import type { InferenceDevice, ModelId } from '../lib/models/registry';
+import type { DevicePreference } from '../lib/models/recommend';
 import type { Edits } from '../lib/editor/edits';
 import type { TranscriptGap, TranscriptSegment } from '../lib/transcript/types';
 
+/**
+ * Where a file is in its lifecycle (see lib/jobs/state-machine for the allowed transitions).
+ * Every file the user adds waits in the queue until it is transcribed.
+ */
 export type JobStatus =
-  | 'idle'
-  | 'queued'
+  | 'waiting'
   | 'preparing'
-  | 'running'
+  | 'loading-model'
+  | 'transcribing'
   | 'pausing'
+  | 'finalizing'
   | 'paused'
   | 'completed'
   | 'incomplete'
   | 'failed'
-  | 'cancelled';
+  | 'cancelled'
+  | 'interrupted';
+
+/**
+ * The options a job was transcribed with. Captured when the job first starts and kept with it,
+ * so continuing it later (after a pause, a failure, or a reload) uses the same model and
+ * language, whatever the options say by then.
+ */
+export interface JobSettings {
+  modelId: ModelId;
+  device: DevicePreference;
+  language: string;
+  task: 'transcribe' | 'translate';
+  wordTimestamps: boolean;
+  initialPrompt: string;
+  conditionOnPreviousText: boolean;
+  detectLanguagePerWindow: boolean;
+}
+
+/** How a job that was put back in line continues: from its checkpoint, or its failed parts. */
+export type ResumeMode = 'continue' | 'retry-gaps';
 
 export interface JobProgress {
   /** Media time where the current run started (non-zero after a resume). */
@@ -36,6 +62,10 @@ export interface JobProgress {
 
 export interface JobState {
   status: JobStatus;
+  /** Options captured when the job first started; null until then (or after Start over). */
+  settings: JobSettings | null;
+  /** Set when a failed, cancelled, or incomplete job is put back in line. */
+  resumeMode: ResumeMode | null;
   segments: TranscriptSegment[];
   /** The user's edits, keyed by segment id; the original text stays in `segments`. */
   edits: Edits;
@@ -52,6 +82,11 @@ export interface JobState {
   task: 'transcribe' | 'translate' | null;
   device: InferenceDevice | null;
   error: string | null;
+  /**
+   * Set when part of this job could not be stored (storage full or unavailable): its transcript
+   * exists only in this page until it is downloaded.
+   */
+  saveError: string | null;
   /** Shown while working, e.g. "Retrying 00:12:00–00:12:30". */
   note: string | null;
   startedAt: number | null;
@@ -60,7 +95,9 @@ export interface JobState {
 
 export function createJobState(totalSec: number | null = null): JobState {
   return {
-    status: 'idle',
+    status: 'waiting',
+    settings: null,
+    resumeMode: null,
     segments: [],
     edits: {},
     partial: null,
@@ -84,6 +121,7 @@ export function createJobState(totalSec: number | null = null): JobState {
     task: null,
     device: null,
     error: null,
+    saveError: null,
     note: null,
     startedAt: null,
     finishedAt: null,
@@ -102,20 +140,32 @@ export function addSilentRange(
   return [...ranges, range];
 }
 
-export const STAGE_LABELS: Record<JobStatus, string> = {
-  idle: 'Not started',
-  queued: 'Waiting to start',
-  preparing: 'Preparing the model',
-  running: 'Transcribing',
-  pausing: 'Pausing after this part',
+/** The status as the interface names it. */
+export const STATUS_LABELS: Record<JobStatus, string> = {
+  waiting: 'Waiting',
+  preparing: 'Preparing',
+  'loading-model': 'Loading model',
+  transcribing: 'Transcribing',
+  pausing: 'Pausing',
+  finalizing: 'Finalizing',
   paused: 'Paused',
-  completed: 'Complete',
-  incomplete: 'Finished with gaps',
+  completed: 'Completed',
+  incomplete: 'Incomplete',
   failed: 'Failed',
-  cancelled: 'Stopped',
+  cancelled: 'Cancelled',
+  interrupted: 'Interrupted',
 };
 
-export const ACTIVE_STATUSES: readonly JobStatus[] = ['queued', 'preparing', 'running', 'pausing'];
+/** Statuses in which a job holds the queue's single slot. */
+export const ACTIVE_STATUSES: readonly JobStatus[] = [
+  'preparing',
+  'loading-model',
+  'transcribing',
+  'pausing',
+  'finalizing',
+];
+
+/** Statuses in which a job is done, successfully or not, until the user acts on it. */
 export const FINISHED_STATUSES: readonly JobStatus[] = [
   'completed',
   'incomplete',

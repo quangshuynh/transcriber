@@ -110,6 +110,37 @@ On the same 30-second window, Whisper Small on WebGPU took 1.80 s through the ap
 adds timestamp handling, confidence tracking, and the no-speech check) and 1.65 s with
 Transformers.js's plain `generate()`.
 
+## A queue of long recordings
+
+`tests/e2e/queue-long.spec.ts` adds several long MP4 files (H.264 video with AAC audio) at once,
+selects Transcribe once, and waits until every file is completed, with the real model and workers
+in the production build. It checks that only one file is transcribed at a time and records how
+long each file took and how soon the next one started after the previous one was finalized.
+
+Six files, 155 minutes of recordings, Whisper Tiny on the CPU (WebAssembly):
+
+| File                               | Length     | Processing time | Next file started after |
+| ---------------------------------- | ---------- | --------------- | ----------------------- |
+| `tts-60m.mp4` (varied speech)      | 60 min     | 6 min 43 s      | 2 ms                    |
+| `tts-20m.mp4`                      | 20 min     | 2 min 06 s      | 1 ms                    |
+| `tts-10m.mp4`                      | 10 min     | 1 min 14 s      | 2 ms                    |
+| `speech-60m.mp4` (repeated speech) | 60 min     | 5 min 55 s      | 1 ms                    |
+| `tts-2m.mp4`                       | 2 min      | 12 s            | 2 ms                    |
+| `speech-3m.mp4`                    | 3 min      | 37 s            | —                       |
+| **All six, after a single click**  | 2 h 35 min | **16 min 48 s** |                         |
+
+Three files, 32 minutes of recordings, Whisper Tiny on the GPU (WebGPU, `E2E_GPU=1`):
+
+| File                                | Length | Processing time | Next file started after |
+| ----------------------------------- | ------ | --------------- | ----------------------- |
+| `tts-20m.mp4`                       | 20 min | 1 min 50 s      | 2 ms                    |
+| `tts-10m.mp4`                       | 10 min | 52 s            | 1 ms                    |
+| `tts-2m.mp4`                        | 2 min  | 10 s            | —                       |
+| **All three, after a single click** | 32 min | **2 min 51 s**  |                         |
+
+The gap between files is the time from the previous file being finalized (its transcript stored)
+to the next one starting.
+
 ## Timestamp accuracy across formats
 
 `tests/browser/timing.spec.ts` decodes the same speech clip from every supported format with the
@@ -140,4 +171,8 @@ python bench/compare-transcript.py .cache/long/tts-60m.txt tts-60m.json
 
 # Timestamp accuracy across formats
 npx playwright test --project=browser-modules
+
+# A queue of long recordings (add E2E_GPU=1 to also run it on the GPU)
+node scripts/make-long-fixture.mjs --minutes 60
+E2E_LONG_MEDIA=".cache/long/tts-60m.mp4;.cache/long/speech-60m.mp4" npx playwright test queue-long
 ```

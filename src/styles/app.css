@@ -541,9 +541,21 @@
     background-color var(--duration-fast) ease;
 }
 
+/* The whole zone opens the file picker. */
+.dropzone:not([data-disabled]) {
+  cursor: pointer;
+}
+
+/* A file is being dragged somewhere over the page: the zone shows where to drop it. */
 .dropzone[data-dragging] {
   border-color: var(--color-accent);
+}
+
+/* Over the zone itself: dropping now adds the files. */
+.dropzone[data-over] {
+  border-style: solid;
   background: var(--color-accent-soft);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
 }
 
 .dropzone[data-compact] {
@@ -587,8 +599,15 @@
 
 /* ---------- Queue ---------- */
 
+/* The space under the divider is the first row's: the list reset (ul[role='list']) overrides a
+   list's own padding. */
 .queue__list {
   display: grid;
+  border-top: 1px solid var(--color-divider);
+}
+
+.queue__list > .queue-row:first-child {
+  padding-top: var(--space-5);
 }
 
 .queue-row {
@@ -921,20 +940,171 @@
   padding-top: var(--space-2);
 }
 
-.queue-row__status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2) var(--space-3);
-  margin-top: var(--space-1);
+/* ---------- Queue summary and controls ---------- */
+
+.queue-summary {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.queue-summary__headline {
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
 
+.queue-summary__finished {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+}
+
+.queue-summary__finished svg {
+  flex: none;
+  margin-top: 0.15em;
+  color: var(--color-success);
+}
+
+/*
+ * The recordings side by side: each piece is as wide as its recording is long and fills as it
+ * is transcribed, so a queue of long and short files reads at a glance.
+ */
+.queue-tape {
+  display: flex;
+  gap: 3px;
+  height: 0.75rem;
+}
+
+.queue-tape__piece {
+  position: relative;
+  flex-basis: 0;
+  min-width: 4px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-timeline-pending);
+}
+
+.queue-tape__piece:first-child {
+  border-top-left-radius: var(--radius-pill);
+  border-bottom-left-radius: var(--radius-pill);
+}
+
+.queue-tape__piece:last-child {
+  border-top-right-radius: var(--radius-pill);
+  border-bottom-right-radius: var(--radius-pill);
+}
+
+.queue-tape__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--color-timeline-done);
+  transition: width var(--duration-base) linear;
+}
+
+.queue-tape__piece[data-status='failed'] .queue-tape__fill,
+.queue-tape__piece[data-status='incomplete'] .queue-tape__fill {
+  background: var(--color-timeline-failed);
+}
+
+.queue-tape__piece[data-status='cancelled'] .queue-tape__fill {
+  background: var(--color-timeline-silent);
+}
+
+.queue-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* ---------- Queue rows ---------- */
+
+.queue-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+  min-width: 0;
+}
+
+.queue-row__head .queue-row__name {
+  flex: 1 1 12rem;
+}
+
+.queue-row__state {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.queue-row[data-status='completed'] .queue-row__state {
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+
+.queue-row__icon[data-status-icon='completed'] {
+  background: var(--color-surface-sunken);
+  color: var(--color-success);
+}
+
+.queue-row__icon[data-status-icon='failed'],
+.queue-row__icon[data-status-icon='unreadable'] {
+  color: var(--color-danger);
+}
+
+.queue-row__icon[data-status-icon='incomplete'],
+.queue-row__icon[data-status-icon='interrupted'] {
+  color: var(--color-warning);
+}
+
+.queue-row__icon[data-spinning] {
+  color: var(--color-text);
+  animation: queue-spin 1.2s linear infinite;
+}
+
+@keyframes queue-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.queue-row__progress {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.queue-row__progress .progress {
+  height: 0.25rem;
+}
+
+/* Finished files stay quiet, so the file being transcribed is the one that stands out. */
+.queue-row[data-status='completed'] .progress__fill {
+  background: var(--color-timeline-silent);
+}
+
+.queue-row__timing {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.queue-row__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.queue-row__hint {
+  margin-top: var(--space-1);
+}
+
 .queue-row[data-selected] .queue-row__name {
   text-decoration: underline;
-  text-decoration-color: var(--color-border-strong);
-  text-underline-offset: 0.25em;
+  text-decoration-color: var(--color-accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.3em;
 }
 
 /* ---------- Job progress ---------- */
@@ -1406,17 +1576,20 @@ button.editor-row__time:hover {
   }
 
   .progress,
-  .timeline__track {
+  .timeline__track,
+  .queue-tape__piece {
     border: 1px solid CanvasText;
   }
 
   .progress__fill,
-  .timeline__span {
+  .timeline__span,
+  .queue-tape__fill {
     forced-color-adjust: none;
   }
 
   .progress__fill,
-  .timeline__span--done {
+  .timeline__span--done,
+  .queue-tape__fill {
     background: Highlight;
   }
 

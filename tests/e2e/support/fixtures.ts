@@ -60,18 +60,24 @@ interface Network {
  * and the (locally served) model files. After each test, it checks that nothing tried to reach
  * another host, nothing was uploaded, and no errors reached the console.
  */
-export const test = base.extend<{ network: Network; consoleErrors: string[] }>({
+export const test = base.extend<{
+  network: Network;
+  consoleErrors: string[];
+  /** Where the model runs: the CPU, or the GPU in the opt-in GPU project (E2E_GPU=1). */
+  device: 'wasm' | 'webgpu';
+}>({
+  device: ['wasm', { option: true }],
   // Auto fixtures: set up before every test (before the page loads), checked after it.
   network: [
-    async ({ context }, use) => {
-      await context.addInitScript(() => {
+    async ({ context, device }, use) => {
+      await context.addInitScript((preferred) => {
         if (!localStorage.getItem('transcriber.settings')) {
           localStorage.setItem(
             'transcriber.settings',
-            JSON.stringify({ version: 1, settings: { device: 'wasm', modelId: 'tiny' } }),
+            JSON.stringify({ version: 1, settings: { device: preferred, modelId: 'tiny' } }),
           );
         }
-      });
+      }, device);
       const network: Network = { ...(await routeNetwork(context)), uploads: [] };
       context.on('request', (request) => {
         if (request.method() !== 'GET' && request.method() !== 'HEAD') {

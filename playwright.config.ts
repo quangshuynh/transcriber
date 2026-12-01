@@ -13,8 +13,11 @@ const DEV_URL = `http://localhost:${DEV_PORT}/transcriber/`;
 const CI = Boolean(process.env.CI);
 // Firefox and WebKit (Safari's engine) run the same app tests on request: E2E_BROWSERS=all.
 const ALL_BROWSERS = process.env.E2E_BROWSERS === 'all';
+// The queue tests on the GPU, in the installed Chrome with WebGPU, on request: E2E_GPU=1.
+const GPU = Boolean(process.env.E2E_GPU);
 
-export default defineConfig({
+// `device` is the test fixtures' option for where the model runs (see tests/e2e/support/fixtures).
+export default defineConfig<{ device: 'wasm' | 'webgpu' }>({
   globalSetup: './tests/e2e/support/global-setup.ts',
   outputDir: 'test-results',
   fullyParallel: false,
@@ -54,6 +57,22 @@ export default defineConfig({
             testDir: 'tests/e2e',
             testIgnore: '**/mobile.spec.ts',
             use: { ...devices['Desktop Safari'], baseURL: PREVIEW_URL },
+          },
+        ]
+      : []),
+    ...(GPU
+      ? [
+          {
+            name: 'gpu',
+            testDir: 'tests/e2e',
+            testMatch: ['**/queue.spec.ts', '**/queue-long.spec.ts'],
+            use: {
+              ...devices['Desktop Chrome'],
+              channel: 'chrome',
+              launchOptions: { args: ['--enable-unsafe-webgpu'] },
+              baseURL: PREVIEW_URL,
+              device: 'webgpu' as const,
+            },
           },
         ]
       : []),

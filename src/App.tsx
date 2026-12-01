@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { TriangleExclamationPoint } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { Announcer } from './components/Announcer';
 import { ConfirmDialog, type Confirmation } from './components/ConfirmDialog';
 import { Dialog } from './components/Dialog';
@@ -14,7 +16,7 @@ import { ModelManager } from './components/ModelManager';
 import { ModelStatus } from './components/ModelStatus';
 import { PrivacyDetails, PrivacyNote } from './components/PrivacyNote';
 import { ProcessingSettings } from './components/ProcessingSettings';
-import { QueueList } from './components/QueueList';
+import { QueuePanel, type QueueActions } from './components/QueuePanel';
 import { SettingsDialog } from './components/SettingsDialog';
 import { TranscriptionOptions } from './components/TranscriptionOptions';
 import { TranscriptEditor } from './components/TranscriptEditor';
@@ -41,13 +43,27 @@ import { useAppStore } from './state/store';
 import { transcriptionController } from './services/transcription-controller';
 import { claimJob, syncJobClaims } from './services/job-locks';
 import { persistence, recordToItem } from './services/persistence';
-import { ensureFile } from './services/recovery';
+import { ensureFile, reattachFiles } from './services/recovery';
 import { pickFilesWithHandles, supportsFileHandles } from './services/file-access';
 import type { QueueItem } from './state/types';
 
-function describeAdded(added: number, duplicates: number): string {
+function describeAdded(added: number, duplicates: number, reattached = 0, mismatched = 0) {
   const parts: string[] = [];
   if (added > 0) parts.push(added === 1 ? 'Added 1 file.' : `Added ${added} files.`);
+  if (reattached > 0) {
+    parts.push(
+      reattached === 1
+        ? 'Selected the original file of 1 saved transcription again.'
+        : `Selected the original files of ${reattached} saved transcriptions again.`,
+    );
+  }
+  if (mismatched > 0) {
+    parts.push(
+      mismatched === 1
+        ? '1 file has the name of a saved transcription but different contents, so it was not added.'
+        : `${mismatched} files have the names of saved transcriptions but different contents, so they were not added.`,
+    );
+  }
   if (duplicates > 0) {
     parts.push(
       duplicates === 1
@@ -65,8 +81,6 @@ export function App() {
 
   const items = useAppStore((state) => state.items);
   const addFiles = useAppStore((state) => state.addFiles);
-  const removeItem = useAppStore((state) => state.removeItem);
-  const selectTrack = useAppStore((state) => state.selectTrack);
   const settings = useAppStore((state) => state.settings);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const capabilities = useAppStore((state) => state.capabilities);
@@ -77,7 +91,14 @@ export function App() {
   const restoreItems = useAppStore((state) => state.restoreItems);
   const attachFile = useAppStore((state) => state.attachFile);
   const persistenceError = useAppStore((state) => state.persistenceError);
-  const recoverable = items.filter((item) => item.recovered && item.job.status === 'paused');
+  const queueStatus = useAppStore((state) => state.queue.status);
+  const recoverable = items.filter(
+    (item) => item.recovered && (item.job.status === 'paused' || item.job.status === 'interrupted'),
+  );
+
+  // The queue starts each waiting file as soon as it can while it runs (files added or
+  // inspected later included), for as long as this page is open.
+  useEffect(() => transcriptionController.connect(), []);
 
   // The jobs in this tab's list belong to it, so other tabs leave them alone (see job-locks).
   const itemIds = items.map((item) => item.id).join('\n');
@@ -85,41 +106,201 @@ export function App() {
     syncJobClaims(itemIds === '' ? [] : itemIds.split('\n'));
   }, [itemIds]);
 
+  // The queue as it was when the page was last closed; from then on, its order and contents are
+  // stored as they change (only after restoring, so restored jobs are not taken for removed ones).
   useEffect(() => {
     let active = true;
-    void persistence.recover().then((recovered) => {
-      if (!active || recovered.length === 0) return;
-      restoreItems(recovered);
-      announce(
-        recovered.length === 1
-          ? 'An unfinished transcription was recovered.'
-          : `${recovered.length} unfinished transcriptions were recovered.`,
-      );
+    let disconnect: (() => void) | null = null;
+    void persistence.restoreQueue().then((restored) => {
+      if (!active) return;
+      if (restored.length > 0) {
+        restoreItems(restored);
+        const unfinished = restored.filter(
+          (item) => item.job.status === 'interrupted' || item.job.status === 'paused',
+        ).length;
+        announce(
+          unfinished === 0
+            ? 'Your queue was restored.'
+            : unfinished === 1
+              ? 'Your queue was restored, with 1 unfinished transcription.'
+              : `Your queue was restored, with ${unfinished} unfinished transcriptions.`,
+        );
+      }
+      disconnect = persistence.connectQueue();
     });
     return () => {
       active = false;
+      disconnect?.();
     };
   }, [restoreItems]);
 
   // Every way of restarting work first makes sure the original file is available and verified
   // (jobs recovered or reopened from history have none until it is selected again).
-  const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'continue' | 'retry') => {
+  const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'retry') => {
     if (!(await ensureFile(item))) return;
-    if (mode === 'resume') transcriptionController.resume(item.id);
-    else if (mode === 'continue') transcriptionController.continueJob(item.id);
-    else transcriptionController.retryFailed(item.id);
+    if (mode === 'resume') transcriptionController.resumeJob(item.id);
+    else transcriptionController.retryJob(item.id);
   }, []);
-  const busy = items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
-  const startable = items.filter((item) => isItemReady(item) && item.job.status === 'idle');
+  const busy =
+    queueStatus !== 'idle' || items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
+  const startable = items.filter(
+    (item) => item.job.status === 'waiting' && item.file !== null && isItemReady(item),
+  );
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const shownItem =
     items.find((item) => item.id === selectedItemId) ??
-    items.find((item) => item.job.status !== 'idle') ??
+    items.find((item) => item.job.status !== 'waiting') ??
     null;
-  const filesRemaining = items.filter((item) => ACTIVE_STATUSES.includes(item.job.status)).length;
+  const filesRemaining = items.filter(
+    (item) => item.job.status === 'waiting' || ACTIVE_STATUSES.includes(item.job.status),
+  ).length;
   const modelId = capabilities ? effectiveModelId(settings, capabilities) : null;
   const device = capabilities ? effectiveDevice(settings, capabilities) : null;
   const cacheStatus = useModelCacheStatus(modelId, device, capabilities, engine.status);
+  const queue = useAppStore((state) => state.queue);
+  // The same array until a file completes or leaves, so the export panel is not re-rendered.
+  const completedItems = useAppStore(
+    useShallow((state) => state.items.filter((item) => item.job.status === 'completed')),
+  );
+
+  // Read the latest state when used, so these stay the same object and unchanged queue rows
+  // do not re-render on every update.
+  const queueActions = useMemo<QueueActions>(() => {
+    const find = (id: string) => useAppStore.getState().items.find((item) => item.id === id);
+    /** A transcript that exists only in this page: removing it loses it. */
+    const unsaved = (item: QueueItem) =>
+      item.job.segments.length > 0 &&
+      (!useAppStore.getState().settings.persistHistory || item.job.saveError !== null);
+    return {
+      onStart: () => transcriptionController.startQueue(),
+      onPause: () => transcriptionController.pauseQueue(),
+      onResume: () => {
+        transcriptionController.resumeQueue();
+        announce('Queue resumed.');
+      },
+      onStopAfterCurrent: () => transcriptionController.stopAfterCurrent(),
+      onCancelQueue: () => {
+        const waiting = useAppStore
+          .getState()
+          .items.filter((item) => item.job.status === 'waiting').length;
+        setConfirmation({
+          title: 'Cancel the queue?',
+          description: `The file being transcribed stops and keeps the text so far${
+            waiting > 0
+              ? `, and ${waiting === 1 ? '1 waiting file is' : `${waiting} waiting files are`} cancelled`
+              : ''
+          }. Completed transcripts are kept.`,
+          confirmLabel: 'Cancel queue',
+          cancelLabel: 'Keep transcribing',
+          onConfirm: () => transcriptionController.cancelQueue(),
+        });
+      },
+      onRemoveCompleted: () => {
+        const completed = useAppStore
+          .getState()
+          .items.filter((item) => item.job.status === 'completed');
+        const remove = () => {
+          const count = transcriptionController.removeCompleted();
+          announce(
+            `Removed ${count === 1 ? '1 completed file' : `${count} completed files`} from the queue.`,
+          );
+          focusAfterRender(addFilesButton, mainLandmark);
+        };
+        const lost = completed.filter(unsaved).length;
+        if (lost === 0) {
+          remove();
+          return;
+        }
+        setConfirmation({
+          title: `Remove ${completed.length === 1 ? '1 completed file' : `${completed.length} completed files`}?`,
+          description: `${
+            lost === 1 ? '1 of these transcripts is' : `${lost} of these transcripts are`
+          } not saved in this browser and will be lost unless you download ${lost === 1 ? 'it' : 'them'} first.`,
+          confirmLabel: 'Remove',
+          cancelLabel: 'Keep files',
+          onConfirm: remove,
+        });
+      },
+      onClear: () => {
+        const state = useAppStore.getState();
+        const clear = (message: string) => {
+          transcriptionController.clearQueue();
+          announce(message);
+          focusAfterRender(addFilesButton, mainLandmark);
+        };
+        const running =
+          state.queue.status !== 'idle' ||
+          state.items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
+        if (running) {
+          setConfirmation({
+            title: 'Stop and clear the queue?',
+            description: 'Transcription is still running. Clearing the queue stops it.',
+            confirmLabel: 'Stop and clear',
+            cancelLabel: 'Keep working',
+            onConfirm: () => clear('Transcription stopped and queue cleared.'),
+          });
+          return;
+        }
+        if (state.items.some(unsaved)) {
+          setConfirmation({
+            title: 'Clear the queue?',
+            description:
+              'Some transcripts are not saved in this browser, so any you have not downloaded will be lost.',
+            confirmLabel: 'Clear queue',
+            cancelLabel: 'Keep files',
+            onConfirm: () => clear('Queue cleared.'),
+          });
+          return;
+        }
+        clear('Queue cleared.');
+      },
+      onView: (id) => {
+        useAppStore.getState().selectItem(id);
+        // The View button of the shown file disappears; continue at its title.
+        focusAfterRender(() => document.getElementById('job-title'), mainLandmark);
+      },
+      onRetry: (id) => {
+        const item = find(id);
+        if (item) void resumeItem(item, 'retry');
+      },
+      onSelectFile: (id) => {
+        const item = find(id);
+        if (!item) return;
+        if (item.job.status === 'paused' || item.job.status === 'interrupted') {
+          void resumeItem(item, 'resume');
+        } else {
+          void ensureFile(item);
+        }
+      },
+      onRemove: (id) => {
+        const item = find(id);
+        const remove = () => {
+          transcriptionController.removeJob(id);
+          announce('File removed from the queue.');
+        };
+        if (item && unsaved(item)) {
+          setConfirmation({
+            title: `Remove ${sanitizeDisplayName(item.name)}?`,
+            description:
+              'Its transcript is not saved in this browser and will be lost unless you download it first.',
+            confirmLabel: 'Remove',
+            cancelLabel: 'Keep file',
+            onConfirm: () => {
+              remove();
+              focusAfterRender(
+                () => document.querySelector<HTMLElement>('[data-remove]:not([disabled])'),
+                addFilesButton,
+                mainLandmark,
+              );
+            },
+          });
+          return;
+        }
+        remove();
+      },
+      onSelectTrack: (id, trackId) => useAppStore.getState().selectTrack(id, trackId),
+    };
+  }, [resumeItem]);
 
   const loadModel = useCallback(
     (id: ModelId) => {
@@ -146,12 +327,27 @@ export function App() {
     };
   }, [setCapabilities]);
 
+  // Files added again after a reload go back to their saved transcriptions (once verified)
+  // instead of being queued twice.
   const handleFiles = useCallback(
-    (files: File[]) => {
-      const { added, duplicates } = addFiles(files);
-      announce(describeAdded(added.length, duplicates.length));
+    (files: File[], handles?: ReadonlyMap<File, FileSystemFileHandle>) => {
+      const add = (rest: File[], reattached = 0, mismatched = 0) => {
+        const { added, duplicates } = addFiles(rest);
+        for (const item of added) {
+          const handle = item.file ? handles?.get(item.file) : undefined;
+          if (item.file && handle) attachFile(item.id, item.file, handle);
+        }
+        announce(describeAdded(added.length, duplicates.length, reattached, mismatched));
+      };
+      if (!useAppStore.getState().items.some((item) => item.file === null)) {
+        add(files);
+        return;
+      }
+      void reattachFiles(files, handles).then((result) =>
+        add(result.unmatched, result.attached.length, result.mismatched.length),
+      );
     },
-    [addFiles],
+    [addFiles, attachFile],
   );
 
   const dragging = useWindowFileDrop(handleFiles);
@@ -183,7 +379,7 @@ export function App() {
           onShow={(item) => selectItem(item.id)}
           onDiscard={(item) => {
             void persistence.remove(item.id);
-            removeItem(item.id);
+            transcriptionController.removeJob(item.id);
             announce('Saved progress discarded.');
             focusAfterRender(
               () => document.querySelector<HTMLElement>('.recovery button'),
@@ -202,79 +398,28 @@ export function App() {
                 onChooseFiles: () => {
                   void pickFilesWithHandles().then((picked) => {
                     if (!picked) return;
-                    const { added } = addFiles(picked.map((entry) => entry.file));
-                    for (const item of added) {
-                      const match = picked.find((entry) => entry.file === item.file);
-                      if (match) attachFile(item.id, match.file, match.handle);
-                    }
-                    announce(describeAdded(added.length, picked.length - added.length));
+                    handleFiles(
+                      picked.map((entry) => entry.file),
+                      new Map(picked.map((entry) => [entry.file, entry.handle])),
+                    );
                   });
                 },
               }
             : {})}
         />
 
-        <QueueList
+        {persistenceError ? (
+          <p className="notice notice--warning" role="alert" data-testid="storage-warning">
+            <TriangleExclamationPoint size={16} aria-hidden="true" />
+            <span>{persistenceError}</span>
+          </p>
+        ) : null}
+
+        <QueuePanel
           items={items}
-          onRemove={(id) => {
-            const item = items.find((candidate) => candidate.id === id);
-            const remove = () => {
-              removeItem(id);
-              announce('File removed from the queue.');
-            };
-            // Without saved history, removing a transcribed file loses its transcript.
-            if (item && !settings.persistHistory && item.job.segments.length > 0) {
-              setConfirmation({
-                title: `Remove ${sanitizeDisplayName(item.name)}?`,
-                description:
-                  'Its transcript is not saved in this browser and will be lost unless you download it first.',
-                confirmLabel: 'Remove',
-                cancelLabel: 'Keep file',
-                onConfirm: () => {
-                  remove();
-                  focusAfterRender(
-                    () => document.querySelector<HTMLElement>('[data-remove]:not([disabled])'),
-                    addFilesButton,
-                    mainLandmark,
-                  );
-                },
-              });
-              return;
-            }
-            remove();
-          }}
-          onClear={() => {
-            const clear = (message: string) => {
-              transcriptionController.clearQueue();
-              announce(message);
-              focusAfterRender(addFilesButton, mainLandmark);
-            };
-            if (busy) {
-              setConfirmation({
-                title: 'Stop and clear the list?',
-                description: 'Transcription is still running. Clearing the list stops it.',
-                confirmLabel: 'Stop and clear',
-                cancelLabel: 'Keep working',
-                onConfirm: () => clear('Transcription stopped and queue cleared.'),
-              });
-              return;
-            }
-            if (!settings.persistHistory && items.some((item) => item.job.segments.length > 0)) {
-              setConfirmation({
-                title: 'Clear the list?',
-                description:
-                  'Transcripts are not saved in this browser, so any you have not downloaded will be lost.',
-                confirmLabel: 'Clear list',
-                cancelLabel: 'Keep files',
-                onConfirm: () => clear('Queue cleared.'),
-              });
-              return;
-            }
-            clear('Queue cleared.');
-          }}
-          onSelectTrack={selectTrack}
+          queue={queue}
           selectedItemId={shownItem?.id ?? null}
-          onSelect={selectItem}
+          actions={queueActions}
         />
 
         <TranscriptionOptions
@@ -297,9 +442,9 @@ export function App() {
               type="button"
               className="button button--primary button--large"
               data-primary-action
-              disabled={!capabilities || startable.length === 0}
+              disabled={!capabilities || startable.length === 0 || queueStatus !== 'idle'}
               onClick={() => {
-                transcriptionController.start();
+                transcriptionController.startQueue();
                 announce('Transcription started.');
                 // This button is disabled once every file has started; continue from the
                 // job's controls rather than losing focus.
@@ -313,6 +458,8 @@ export function App() {
             </button>
             {items.length === 0 ? (
               <p className="field-hint">Add a video or audio file to start.</p>
+            ) : queueStatus !== 'idle' ? (
+              <p className="field-hint">Files you add now are transcribed after the others.</p>
             ) : startable.length === 0 && !busy ? (
               <p className="field-hint">Every file in the list has been processed.</p>
             ) : null}
@@ -328,19 +475,38 @@ export function App() {
                 <JobControls
                   job={shownItem.job}
                   fileName={shownItem.name}
-                  onPause={() => transcriptionController.pause(shownItem.id)}
+                  onPause={() => transcriptionController.pauseQueue()}
                   onResume={() => void resumeItem(shownItem, 'resume')}
                   onCancel={() => {
-                    transcriptionController.cancel(shownItem.id);
-                    announce('Transcription cancelled.');
+                    const id = shownItem.id;
+                    const cancel = () => {
+                      transcriptionController.cancelJob(id);
+                      announce('Transcription cancelled.');
+                    };
+                    // Stopping work in progress is confirmed; a paused file only changes status.
+                    if (!ACTIVE_STATUSES.includes(shownItem.job.status)) {
+                      cancel();
+                      return;
+                    }
+                    setConfirmation({
+                      title: 'Cancel this transcription?',
+                      description: `${sanitizeDisplayName(shownItem.name)} stops now and keeps the text transcribed so far; the next file in the queue starts. You can continue this file later.`,
+                      confirmLabel: 'Cancel transcription',
+                      cancelLabel: 'Keep transcribing',
+                      onConfirm: cancel,
+                    });
                   }}
-                  onContinue={() => void resumeItem(shownItem, 'continue')}
+                  onRetry={() => void resumeItem(shownItem, 'retry')}
                   onRetryFailed={() => void resumeItem(shownItem, 'retry')}
                   onStartOver={() => {
                     const id = shownItem.id;
                     const startOver = () => {
-                      transcriptionController.reset(id);
-                      announce('Transcript cleared. Select Transcribe to start again.');
+                      transcriptionController.resetJob(id);
+                      announce(
+                        useAppStore.getState().queue.status === 'idle'
+                          ? 'Transcript cleared. Select Transcribe to start again.'
+                          : 'Transcript cleared. The file is transcribed again when its turn comes.',
+                      );
                       focusAfterRender(primaryAction, mainLandmark);
                     };
                     if (shownItem.job.segments.length === 0) {
@@ -372,11 +538,11 @@ export function App() {
               </div>
               <TranscriptEditor key={shownItem.id} item={shownItem} />
             </section>
-            {shownItem.job.status !== 'idle' ? (
+            {shownItem.job.status !== 'waiting' ? (
               <ExportPanel
                 key={`export-${shownItem.id}`}
                 item={shownItem}
-                completedItems={items.filter((item) => item.job.status === 'completed')}
+                completedItems={completedItems}
               />
             ) : null}
           </>

@@ -4,6 +4,53 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - Unreleased
+
+Queue reliability: every queued file is transcribed in turn after a single click.
+
+### Fixed
+
+- Files added while another file was being transcribed, or still being inspected when Transcribe
+  was selected, were never started: the queue stopped after the current file and waited for
+  Transcribe to be selected again. The queue now keeps running until every waiting file is done,
+  including files added or inspected later.
+- A finished transcript is saved before the next file starts, so reloading right after a file
+  finished no longer brings it back as interrupted.
+- Pausing a file no longer starts the next one: pausing pauses the whole queue.
+- Waiting files can be removed from the queue.
+- A job that stopped for an unexpected reason is reported as failed instead of staying
+  "Transcribing" forever.
+- Storage failures are shown on the page and on the file whose transcript was not saved, instead
+  of only in Settings.
+- The upload area no longer reads "Drop more files here, or" with the button on the other side; it
+  says "Drag and drop more video or audio files here."
+
+### Added
+
+- A queue summary: files completed, remaining, and failed, the total length of the recordings,
+  overall progress weighted by recording length, the time left, the elapsed time, and what a
+  finished run did.
+- Per-file progress: status with an icon (a green checkmark once completed), progress bar,
+  percentage, recording time processed out of the total, time left, and actions to download the
+  Markdown transcript, view it, retry, or select the original file again.
+- Queue controls: pause, resume, stop after the current file, cancel the queue, remove completed
+  files, and download every completed transcript as a ZIP of Markdown files. Destructive actions
+  ask first.
+- The queue is restored after a reload, in order: finished transcripts, the interrupted file
+  (continuing from its checkpoint), and waiting files. Adding the original files again gives
+  restored files their media back after verifying them.
+- Each file keeps the options it started with, so continuing it later uses the same model and
+  language.
+- Clicking anywhere in the upload area opens the file picker, and it highlights while files are
+  dragged over it.
+
+### Changed
+
+- Statuses are named Waiting, Preparing, Loading model, Transcribing, Finalizing, Paused,
+  Completed, Incomplete, Failed, Cancelled, and Interrupted throughout.
+- Only the queue rows and panels whose file changed re-render, and exports are no longer rebuilt
+  while the text of the part being transcribed changes.
+
 ## [1.0.0] - Unreleased
 
 The first release: a private video and audio transcription website that runs entirely in the

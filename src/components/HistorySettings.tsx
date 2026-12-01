@@ -19,15 +19,17 @@ interface HistorySettingsProps {
   refreshKey: unknown;
 }
 
+/** The same names the queue uses (a stored "running" job is one still open in a tab). */
 const STATUS_TEXT: Record<JobRecord['status'], string> = {
-  queued: 'Waiting',
+  waiting: 'Waiting',
+  queued: 'Interrupted',
   running: 'In progress',
   paused: 'Paused',
   interrupted: 'Interrupted',
-  completed: 'Complete',
-  incomplete: 'Finished with gaps',
+  completed: 'Completed',
+  incomplete: 'Incomplete',
   failed: 'Failed',
-  cancelled: 'Stopped',
+  cancelled: 'Cancelled',
 };
 
 export function HistorySettings({

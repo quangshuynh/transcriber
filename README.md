@@ -9,8 +9,9 @@ model inside your browser, so your recordings never leave your device.
 
 ## How it works
 
-1. Drop a video or audio file onto the page, or choose one.
-2. Select **Transcribe**. The first time, the speech recognition model is downloaded (from 44 MB
+1. Drop video or audio files onto the page, or choose them.
+2. Select **Transcribe**. Every file in the queue is transcribed in turn, including files you add
+   while it runs. The first time, the speech recognition model is downloaded (from 44 MB
    to 1.5 GB depending on the model); after that it works offline.
 3. Watch the transcript appear, correct it as you go, and download it as Markdown, plain text,
    subtitles, or JSON.
@@ -29,14 +30,18 @@ model inside your browser, so your recordings never leave your device.
 - **Accurate options.** Five model sizes, automatic language detection for 99 languages (plus
   Cantonese with Whisper Large v3 Turbo),
   translation to English, a vocabulary prompt for names and terms, and word-level timestamps.
-- **In control.** Pause, resume, cancel, retry parts that failed, and queue several files.
-- **Safe from crashes.** Progress is saved as it is made. If the tab closes, continue where you
-  left off after selecting the file again.
+- **A queue for hours of footage.** Add as many files as you like and start once: each is
+  transcribed in turn, and the queue shows every file's progress, the overall progress weighted by
+  recording length, and the time left. Pause or cancel the queue, stop it after the current file,
+  cancel or retry single files, and download each transcript as soon as it is done.
+- **Safe from crashes.** Progress is saved as it is made, and the queue is restored after a
+  reload: finished transcripts stay finished, and the file that was interrupted continues where it
+  left off once you select the original files again.
 - **Editable.** Search, find and replace, undo and redo, jump to any moment in the recording, and
   compare with the original text.
 - **Useful exports.** Markdown in three layouts (clean paragraphs, timestamped, or text only),
-  plain text, SubRip and WebVTT subtitles, and JSON, named after your file. Download several
-  transcripts at once as a ZIP file.
+  plain text, SubRip and WebVTT subtitles, and JSON, named after your file. Download all
+  finished transcripts at once as a ZIP file.
 - **Accessible.** Keyboard and screen reader support, light and dark themes, and a layout that
   works on phones.
 
@@ -84,9 +89,11 @@ codecs that Safari includes, so its results say little about Safari.
 
 ## Screenshots
 
-| Adding a file                                                                    | Exporting                                                                   |
-| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| ![Light theme with a file ready to transcribe](docs/screenshots/start-light.png) | ![Export options with a Markdown preview](docs/screenshots/export-dark.png) |
+| Adding files                                                              | Exporting                                                                   |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| ![Light theme with three files waiting](docs/screenshots/start-light.png) | ![Export options with a Markdown preview](docs/screenshots/export-dark.png) |
+
+![A queue of recordings: one completed, one being transcribed, others waiting](docs/screenshots/queue-light.png)
 
 ![The interface on a phone](docs/screenshots/mobile-light.png)
 

@@ -110,9 +110,14 @@ test('works offline once the model has been downloaded', async ({ page, context 
   });
   await page.reload();
   await expect(page.getByText('Downloaded. Works offline.')).toBeVisible();
+  // The transcript finished before the reload is still in the queue.
+  await expect(queueRows(page).first()).toHaveAttribute('data-status', 'completed');
   await addFiles(page, 'speech.m4a');
   await transcribe(page);
-  await waitForStatus(page, ['completed']);
+  const added = queueRows(page).nth(1);
+  await expect(added).toContainText('speech.m4a');
+  await waitForStatus(page, ['completed'], 150_000, added);
+  await expect(page.getByTestId('job-progress')).toContainText('speech.m4a');
   expect(words((await transcriptTexts(page)).join(' '))).toContain(JFK);
   expect(attempts).toEqual([]);
 });
@@ -127,8 +132,10 @@ test('shows progress and can be cancelled, keeping a partial transcript', async 
   await expect(page.getByTestId('job-progress')).toContainText('Transcribing');
 
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  // Stopping work in progress is confirmed first.
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel transcription' }).click();
   await waitForStatus(page, ['cancelled'], 10_000);
-  await expect(page.getByRole('button', { name: 'Continue' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue', exact: true })).toBeVisible();
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -152,7 +159,7 @@ test('pauses and resumes without repeating or losing text', async ({ page }) => 
   test.skip(status === 'completed', 'The recording finished before the pause took effect.');
 
   const before = await transcriptTexts(page);
-  await page.getByRole('button', { name: 'Resume' }).click();
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
   await waitForStatus(page, ['completed']);
   const after = await transcriptTexts(page);
   expect(after.slice(0, before.length)).toEqual(before);
@@ -216,7 +223,7 @@ test('leaves a transcription that is open in another tab alone', async ({ page, 
   await other.close();
 
   // The first tab still owns the job and finishes it.
-  await page.getByRole('button', { name: 'Resume' }).click();
+  await page.getByRole('button', { name: 'Resume', exact: true }).click();
   await waitForStatus(page, ['completed']);
 });
 
