@@ -470,6 +470,34 @@ describe('queue', () => {
     }
   });
 
+  it('moves on when a file fails halfway through, and retries just the part that failed', async () => {
+    const instance = controller();
+    let recovered = false;
+    // From the middle of file a on, the model fails every time.
+    transcribeImpl = async (pcm, startSec) => {
+      if (extractions.at(-1)?.itemName === 'a.mp4' && startSec >= 30 && !recovered) {
+        throw Object.assign(new Error('The model crashed.'), { code: 'malformed-result' });
+      }
+      return okEngine(pcm, startSec);
+    };
+    instance.startQueue();
+    await waitFor(() => job('b').status === 'completed');
+    expect(job('a').status).toBe('incomplete');
+    expect(texts('a')).toEqual(['window at 0']);
+    expect(job('a').gaps).toMatchObject([
+      { start: 30, end: 60, kind: 'failed' },
+      { start: 60, end: 90, kind: 'failed' },
+    ]);
+    expect(texts('b')).toHaveLength(3);
+
+    recovered = true;
+    instance.retryJob('a');
+    await waitFor(() => job('a').status === 'completed');
+    expect(texts('a')).toEqual(['window at 0', 'window at 30', 'window at 60']);
+    // Only the missing part was transcribed again.
+    expect(extractions.slice(2).map((extraction) => extraction.startSec)).toEqual([30, 60]);
+  });
+
   it('keeps going after a file fails', async () => {
     useAppStore.setState({ items: [item('a'), item('b'), item('c')] });
     engine.ensure.mockImplementationOnce(async () => {
