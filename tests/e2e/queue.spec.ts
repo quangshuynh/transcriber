@@ -64,7 +64,7 @@ async function transcriptOf(page: Page, name: string, index: number): Promise<st
   return words((await transcriptTexts(page)).join(' '));
 }
 
-test('transcribes every file in the queue after a single click', async ({ page }) => {
+test('transcribes every file in the queue after a single click', async ({ page, device }) => {
   await page.goto('./');
   await addFiles(page, ...FILES);
   await expect(queueRows(page)).toHaveCount(3);
@@ -75,6 +75,10 @@ test('transcribes every file in the queue after a single click', async ({ page }
   await waitForAll(page, 3);
   await expect(page.getByTestId('queue-finished')).toContainText(
     'Queue finished: 3 files completed',
+  );
+  // The model ran on the device this project asked for, without falling back.
+  await expect(page.getByTestId('job-progress')).toContainText(
+    device === 'webgpu' ? 'GPU (WebGPU)' : 'CPU (WebAssembly)',
   );
 
   // Never more than one file at a time, and each one started after the one before it completed.
