@@ -410,13 +410,11 @@ const QueueRow = memo(function QueueRow({
     hasTranscript: job.segments.length > 0,
     hasRetryableGaps: retryableGaps(job.gaps).length > 0,
   });
-  const percent = jobPercent(job);
   const totalSec = recordingSec(item);
-  const showProgress =
-    !checking &&
-    !unreadable &&
-    totalSec !== null &&
-    (status !== 'waiting' || job.progress.processedSec > 0);
+  // Measured against the recording's length, known before the file starts.
+  const percent =
+    totalSec === null ? null : jobPercent({ ...job, progress: { ...job.progress, totalSec } });
+  const showProgress = !checking && !unreadable && totalSec !== null;
   const working = status === 'transcribing' || status === 'pausing';
   const metrics = computeProgress({
     startSec: job.progress.runStartSec,

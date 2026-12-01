@@ -163,7 +163,10 @@ describe('queue rows', () => {
     expect(next).toHaveTextContent('00:48:00');
     expect(within(next).getByTestId('queue-status')).toHaveTextContent('Waiting');
     expect(within(next).queryByRole('button', { name: /transcript/ })).toBeNull();
-    expect(within(next).queryByRole('progressbar')).toBeNull();
+    // Every file shows its progress, so the rows of a long queue line up.
+    expect(within(next).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
+    expect(within(next).getByTestId('queue-status')).toHaveTextContent('0%');
+    expect(next).toHaveTextContent('00:00:00 of 00:48:00');
     expect(within(next).getByRole('button', { name: 'Remove next.mp4' })).toBeEnabled();
   });
 
