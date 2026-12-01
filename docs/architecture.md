@@ -20,10 +20,10 @@ cache.
                                       Runner reads a window ──► engine transcribes ─┘
 ```
 
-- **Page (main thread).** React 19 interface with a Zustand store. The transcription controller
-  runs one job at a time from the queue; a window runner walks through the recording in 30-second
-  windows, asks the media worker for audio, sends it to the inference worker, and assembles the
-  transcript.
+- **Page (main thread).** React 19 interface with a Zustand store. The queue scheduler runs one
+  job at a time (see [The queue](#the-queue)); a window runner walks through the recording in
+  30-second windows, asks the media worker for audio, sends it to the inference worker, and
+  assembles the transcript.
 - **Media worker.** Inspects files and extracts audio. Each job gets its own worker, which is
   terminated when the job ends or is cancelled, so a stuck decoder can never hold up the page.
 - **Inference worker.** Loads the model once and keeps it between jobs. It falls back from the GPU
@@ -32,6 +32,60 @@ cache.
 
 Workers communicate through a small request/response protocol (`src/lib/workers`) with request
 ids, cancellation, timeouts, and transferable buffers, so audio is moved rather than copied.
+
+## The queue
+
+`src/services/transcription-controller.ts`, `src/lib/jobs/state-machine.ts`, `src/state`
+
+Every file that is added waits in the queue. Two state machines describe everything that can
+happen, and every change of status goes through them:
+
+```text
+ Job    waiting ─► preparing ─► (loading model) ─► transcribing ─► finalizing ─► completed
+                                                        │                    └─► incomplete
+                                                        ├─► pausing ─► paused ─► (picked again)
+                                                        └─► failed · cancelled · interrupted
+ Queue  idle ─► running ─► idle (nothing left)
+                   ├─► paused ─► running
+                   └─► stopping (after the current file) ─► idle
+```
+
+- **Completion is only reachable through finalizing**: a file is reported complete (and shown at
+  100%) only after its transcript and final status have been stored, and the next file starts
+  only after that. A file that fails while finalizing is marked failed, keeps its text, and the
+  queue moves on.
+- **Events that do not apply are ignored**, so a second completion or a result that arrives after
+  Cancel cannot change a job.
+- **Interrupted** marks the file that was being transcribed when the page closed; it continues
+  from its checkpoint.
+
+While the queue runs, the scheduler starts the next file whenever none is active: a paused or
+interrupted file first, then waiting files in list order. It skips files that are still being
+inspected, cannot be read, or need their original file again after a reload, so they never hold
+up the others. Files added or inspected while the queue runs join it, and the queue keeps running
+while a file is still being inspected instead of finishing without it.
+
+**One file at a time.** The queue has a single active slot. It is taken synchronously, before
+anything is awaited, and released only by the run that holds it, so repeated start requests or
+late signals can never start a second job. Every update a run makes (a finished window, a gap,
+progress text) is checked against the slot. Cancel detaches the run from the slot at once: the
+model is interrupted, the file's audio worker terminated, and the next file starts, while anything
+the detached run reports later is ignored. Messages from a worker are matched to their request
+ids as well, so a duplicate or late reply cannot reach another request.
+
+**Each file keeps its options.** The model, language, task, and prompt are captured when a file
+first starts, so continuing it after a pause, a failure, or a reload uses the same ones. The model
+stays loaded between files that use the same model and device.
+
+**Controls.** Pausing the queue stops the current file at the next window boundary and starts
+nothing else; resuming continues that file first. Stop after current file lets it finish and
+leaves the rest waiting. Cancel queue cancels the current file (its text is kept) and every
+waiting file. Cancelling one file moves on to the next. A failed or cancelled file can be retried
+on its own, an incomplete one by retrying only its failed parts.
+
+**Progress.** Overall progress weighs each file by its length, so an hour-long recording counts
+sixty times a one-minute one. The time left is estimated from the speed measured in the current
+run, once enough has been measured.
 
 ## Reading media
 
@@ -123,24 +177,44 @@ pinned Hugging Face commit, so downloads never change underneath the app.
 
 `src/lib/storage`, `src/services/persistence.ts`, `src/services/recovery.ts`
 
-With history enabled (the default), progress is saved in IndexedDB as the job runs:
+With history enabled (the default), the queue and its progress are saved in IndexedDB:
 
-| Store       | Contents                                                               |
-| ----------- | ---------------------------------------------------------------------- |
-| `jobs`      | File identity, media details, settings, checkpoint (position, context) |
-| `segments`  | Transcript segments, keyed by job, start time, and id                  |
-| `documents` | The user's edits                                                       |
+| Store       | Contents                                                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------- |
+| `jobs`      | File identity, media details, settings, status, checkpoint (position, context), place in the queue |
+| `segments`  | Transcript segments, keyed by job, start time, and id                                              |
+| `documents` | The user's edits                                                                                   |
 
-Each finished window's segments and the new checkpoint are written in one transaction, so a crash
-can never leave segments without a checkpoint or the reverse. Media files are never stored.
+- Every inspected file in the queue is stored with its place in the queue as soon as it is added;
+  a file taken out of the queue leaves it (a file that never started is forgotten, and a
+  transcript stays in History).
+- Each finished window's segments and the new checkpoint are written in one transaction, so a
+  crash can never leave segments without a checkpoint or the reverse.
+- A finished file's final status is stored before the queue starts the next file.
+- Writes that change a stored job read and write it in one transaction, so saving the queue's
+  order and a job's own progress never undo each other.
+- Media files are never stored.
 
-When the page is opened again, jobs that were running are marked interrupted and offered for
-recovery. A job belongs to the tab that has it in its list: that tab holds a Web Lock for the job
-until the job leaves the list or the tab closes. Other tabs do not recover, open, run, or delete
-it, so two tabs never write the same transcript. Recovery waits briefly for a page that is
-reloading to let go of its jobs. Continuing requires the original file: it is selected again (or reopened from a
-remembered file handle, if the user allowed that) and verified by size and a SHA-256 fingerprint
-of its first and last mebibyte before work resumes at the checkpoint.
+When the page is opened again, the queue is restored in order: completed and incomplete files with
+their transcripts, the file that was being transcribed as interrupted, and the files that were
+waiting. Statuses map back exactly, so a completed file is never restored as one still to do.
+Unfinished jobs stored by version 1.0, which had no queue positions, are still recovered.
+
+A job belongs to the tab that has it in its list: that tab holds a Web Lock for the job until the
+job leaves the list or the tab closes. Other tabs do not recover, open, run, or delete it, so two
+tabs never write the same transcript, and a tab only changes the stored queue entries it put
+there. Recovery waits briefly for a page that is reloading to let go of its jobs.
+
+Restored files have no media until the original is selected again: adding the files again (by
+dropping or choosing them) gives each restored job its file back, or a file is selected for one
+job, or reopened from a remembered file handle if the user allowed that and the browser still
+grants access. A file is matched by name, size, and modification time and verified by size and a
+SHA-256 fingerprint of its first and last mebibyte before work resumes at the checkpoint. Files
+are never read without the user choosing them.
+
+If storage fails (it is full, or the browser does not allow IndexedDB), the job is marked as not
+saved and the page says so, so a transcript that exists only in the page is never lost unnoticed;
+the queue keeps going.
 
 ## Interface
 
@@ -156,12 +230,17 @@ rendered as text, never as HTML, with control and bidirectional-override charact
 
 ## Testing
 
-| Layer             | Location                     | What it covers                                     |
-| ----------------- | ---------------------------- | -------------------------------------------------- |
-| Unit              | `src/**/*.test.ts(x)`        | Pure logic, components, storage, controller        |
-| Integration       | `tests/integration`          | Real decoding, the runner, the whole job pipeline  |
-| Engine smoke test | `tests/smoke`                | Real Whisper inference in Node                     |
-| End-to-end        | `tests/e2e`, `tests/browser` | Production build in Chromium with the real model   |
-| Benchmark         | `bench`                      | Multi-hour recordings: memory, speed, completeness |
+| Layer           | Location                       | What it covers                                                                                                |
+| --------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Unit            | `src/**/*.test.ts(x)`          | Pure logic, components, storage, controller                                                                   |
+| Queue           | `src/services/*.test.ts`       | Scheduling, pause, stop, cancel, retry, reload recovery, duplicate and late worker messages (simulated model) |
+| Integration     | `tests/integration`            | Real decoding, the runner, the whole job pipeline                                                             |
+| Smoke tests     | `tests/smoke`                  | Real Whisper inference in Node, including a queue of three recordings                                         |
+| End-to-end      | `tests/e2e`, `tests/browser`   | Production build in Chromium with the real model and workers, including queues                                |
+| Long recordings | `tests/e2e/queue-long.spec.ts` | On request (`E2E_LONG_MEDIA`): a queue of long recordings with the real model                                 |
+| GPU             | `playwright.config.ts`         | On request (`E2E_GPU=1`): the queue tests on the GPU in the installed Chrome                                  |
+| Benchmark       | `bench`                        | Multi-hour recordings: memory, speed, completeness                                                            |
 
-See [benchmarks.md](benchmarks.md) for measured results.
+The queue tests that simulate the model (to make duplicate or late messages, failures, and reloads
+happen on cue) are separate from the end-to-end tests, which run the real model and are never
+mocked. See [benchmarks.md](benchmarks.md) for measured results.
