@@ -130,6 +130,8 @@ let disconnect: (() => void) | null = null;
 afterAll(() => disconnect?.());
 
 describe('the queue with a real model', () => {
+  // Loading the model and transcribing three recordings can take longer than the 20 s the
+  // default test run allows (npm test includes this file); it gets the real-model run's limit.
   it('transcribes three recordings one after another after a single start', async () => {
     const items = await Promise.all([1, 2, 3].map((times) => queued(recording(times))));
     useAppStore.setState({ items, capabilities: CAPS, selectedItemId: null });
@@ -194,5 +196,5 @@ describe('the queue with a real model', () => {
       // Each finished transcript was stored as completed.
       expect((await loadJob(db!, item.id))?.status).toBe('completed');
     }
-  });
+  }, 300_000);
 });
