@@ -318,6 +318,14 @@ describe('queue summary', () => {
     expect(fact('Progress')).toHaveTextContent('75%');
   });
 
+  it('leaves out timing before the queue has run', () => {
+    panel([file('a.mp4', 'waiting', 60)]);
+    const summary = within(screen.getByTestId('queue-summary'));
+    expect(summary.queryByText('Time left')).toBeNull();
+    expect(summary.queryByText('Elapsed')).toBeNull();
+    expect(summary.getByText('1 file waiting.')).toBeInTheDocument();
+  });
+
   it('summarizes a finished run', () => {
     panel([file('a.mp4', 'completed', 60), file('b.mp4', 'failed', 60)], {
       lastRun: {

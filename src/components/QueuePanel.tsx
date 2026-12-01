@@ -316,14 +316,19 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
           <dt>Progress</dt>
           <dd className="tabular">{percent === null ? '—' : `${percent}%`}</dd>
         </div>
-        <div>
-          <dt>Time left</dt>
-          <dd className="tabular">{timeLeft}</dd>
-        </div>
-        <div>
-          <dt>Elapsed</dt>
-          <dd className="tabular">{formatDuration(summary.elapsedMs / 1000)}</dd>
-        </div>
+        {/* Timing means something once the queue has run. */}
+        {queue.status !== 'idle' || summary.elapsedMs > 0 ? (
+          <>
+            <div>
+              <dt>Time left</dt>
+              <dd className="tabular">{timeLeft}</dd>
+            </div>
+            <div>
+              <dt>Elapsed</dt>
+              <dd className="tabular">{formatDuration(summary.elapsedMs / 1000)}</dd>
+            </div>
+          </>
+        ) : null}
       </dl>
     </div>
   );
