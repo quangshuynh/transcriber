@@ -158,7 +158,9 @@ export function describeImportError(
       });
     case 'unsupported-format':
       return withStatus({
-        message: `This link points to ${context.formatName ?? 'a file'}, not a video or audio file Transcriber can read.`,
+        message: context.convertible
+          ? `This link points to ${context.formatName ?? 'a media file'}, a format Transcriber cannot read.`
+          : `This link points to ${context.formatName ?? 'a file'}, not a video or audio file.`,
         hint: context.convertible
           ? 'Convert it to MP4, WebM, MP3, or WAV, then add it with Upload files.'
           : 'Use a link to a video or audio file.',

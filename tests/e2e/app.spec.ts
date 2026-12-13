@@ -30,7 +30,9 @@ test.describe('production build', () => {
       .getAttribute('content');
     expect(policy).toContain("default-src 'self'");
     expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval'");
-    expect(policy).toContain("connect-src 'self' https://huggingface.co");
+    // Model files and URL imports need https hosts; plain http is allowed only to this device.
+    expect(policy).toContain("connect-src 'self' https: http://localhost:* http://127.0.0.1:*");
+    expect(policy).not.toMatch(/connect-src[^;]* http:(\s|;|$)/);
     expect(policy).toContain("object-src 'none'");
     // The third-party notices ship with the site and the footer links to them.
     const notices = await request.get('third-party-notices.txt');

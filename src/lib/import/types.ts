@@ -140,6 +140,13 @@ export interface RemoteMediaMetadata {
   container: string | null;
 }
 
+/** Download progress in real byte counts. */
+export interface ImportProgress {
+  receivedBytes: number;
+  /** Null while the size is unknown: progress is then shown without a percentage. */
+  totalBytes: number | null;
+}
+
 /** How a URL import is going. */
 export interface ImportState {
   status: ImportStatus;
