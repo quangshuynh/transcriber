@@ -13,6 +13,8 @@ export interface ImportErrorContext {
   /** True when the content is a media container the browser cannot read (not a document). */
   convertible?: boolean;
   limitBytes?: number;
+  /** Free storage space, when it is known (with `totalBytes` as the space needed). */
+  availableBytes?: number;
   scheme?: string;
   /** Whether the bytes received so far are kept, so a retry continues from them. */
   resumable?: boolean;
@@ -190,15 +192,20 @@ export function describeImportError(
       });
     case 'storage-full':
       return withStatus({
-        message: 'There is not enough browser storage to save this media.',
+        message:
+          context.availableBytes !== undefined && context.totalBytes
+            ? `There is not enough browser storage to save this media: it needs ${formatBytes(
+                context.totalBytes,
+              )}, and about ${formatBytes(context.availableBytes)} is available.`
+            : 'There is not enough browser storage to save this media.',
         hint: 'Free up space (remove finished items, or downloaded models in Settings) and retry, or upload the file instead.',
         retryable: true,
       });
     case 'storage-unavailable':
       return withStatus({
-        message: 'This browser does not allow saving downloaded media.',
-        hint: UPLOAD_INSTEAD,
-        retryable: false,
+        message: "The downloaded media could not be saved in this browser's storage.",
+        hint: `Retry, or ${UPLOAD_INSTEAD.charAt(0).toLowerCase()}${UPLOAD_INSTEAD.slice(1)}`,
+        retryable: true,
       });
     case 'too-large':
       return withStatus({

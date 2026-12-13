@@ -46,8 +46,11 @@ export interface RetrievalHooks {
   signal: AbortSignal;
   /** Defaults to the global fetch. */
   fetch?: typeof fetch;
-  /** The server answered and the content looks like media: storing starts. */
-  onResponse?: (metadata: RemoteMediaMetadata, resumedFrom: number) => void;
+  /**
+   * The server answered and the content looks like media; storing starts once this settles. It
+   * may throw (an ImportError) to stop before anything is stored, e.g. when space is short.
+   */
+  onResponse?: (metadata: RemoteMediaMetadata, resumedFrom: number) => void | Promise<void>;
   /** Called as bytes are stored, with real counts (the total is null while unknown). */
   onProgress?: (progress: ImportProgress) => void;
 }
@@ -340,7 +343,7 @@ export async function retrieveMedia(
         metadata.container = sniff.kind === 'media' ? sniff.container : null;
       }
       metadata.filename = fileName(metadata.container);
-      hooks.onResponse?.({ ...metadata }, offset);
+      await hooks.onResponse?.({ ...metadata }, offset);
       started = true;
       for (const chunk of pending.splice(0)) await store(chunk);
       pendingBytes = 0;
