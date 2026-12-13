@@ -1,4 +1,5 @@
 import type { MediaKind } from '../lib/files/kinds';
+import type { RemoteSource } from '../lib/import/types';
 import type { MediaInfo, MediaProblem } from '../lib/media/types';
 import type { JobState } from './job';
 
@@ -27,4 +28,9 @@ export interface QueueItem {
   fileHandle?: FileSystemFileHandle;
   /** True for jobs restored from browser storage after the page was closed. */
   recovered?: boolean;
+  /**
+   * Set for media imported from a link: where it came from and how its download went. The file
+   * is null until the download has been stored; local files have no source.
+   */
+  source?: RemoteSource;
 }
