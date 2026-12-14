@@ -1,3 +1,4 @@
+import { IMPORT_IN_PROGRESS } from '../lib/import/types';
 import type { MediaProblem } from '../lib/media/types';
 import { hasBlockingProblem, validateMedia } from '../lib/media/validation';
 import type { QueueItem } from './types';
@@ -35,14 +36,29 @@ export function nextJob(items: readonly QueueItem[]): QueueItem | null {
   );
 }
 
+/** True while media from a link is being downloaded or checked. */
+export function isImporting(item: QueueItem): boolean {
+  return item.source !== undefined && IMPORT_IN_PROGRESS.includes(item.source.import.status);
+}
+
 /**
- * True while a waiting file is still being inspected: the queue keeps running for it instead of
- * finishing, so a file added (or still being checked) when Transcribe was selected is not left
- * behind.
+ * True for an item from a link whose media is not stored (the import failed, was cancelled or
+ * interrupted, or its stored copy is gone): it has to be imported again before it can be
+ * transcribed.
+ */
+export function needsImport(item: QueueItem): boolean {
+  return item.source !== undefined && item.file === null && !isImporting(item);
+}
+
+/**
+ * True while a waiting file is still being inspected or imported: the queue keeps running for it
+ * instead of finishing, so a file added (or still being checked or downloaded) when Transcribe
+ * was selected is not left behind.
  */
 export function awaitingInspection(items: readonly QueueItem[]): boolean {
   return items.some(
     (item) =>
-      item.job.status === 'waiting' && item.file !== null && item.probe.status === 'pending',
+      item.job.status === 'waiting' &&
+      ((item.file !== null && item.probe.status === 'pending') || isImporting(item)),
   );
 }

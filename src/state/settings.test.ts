@@ -77,6 +77,37 @@ describe('settings persistence', () => {
     ).toMatchObject({ exportFormat: 'md', markdownPreset: 'timestamped', timestampInterval: 15 });
   });
 
+  it('validates import preferences', () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({
+      exportSourceUrl: true,
+      importConcurrency: 2,
+      allowLocalNetworkImports: false,
+    });
+    expect(
+      migrateSettings({
+        version: 1,
+        settings: { exportSourceUrl: false, importConcurrency: 4, allowLocalNetworkImports: true },
+      }),
+    ).toMatchObject({
+      exportSourceUrl: false,
+      importConcurrency: 4,
+      allowLocalNetworkImports: true,
+    });
+    expect(
+      migrateSettings({
+        version: 1,
+        settings: { exportSourceUrl: 'no', importConcurrency: 64, allowLocalNetworkImports: 1 },
+      }),
+    ).toMatchObject({
+      exportSourceUrl: true,
+      importConcurrency: 2,
+      allowLocalNetworkImports: false,
+    });
+    expect(
+      migrateSettings({ version: 1, settings: { importConcurrency: 0 } }).importConcurrency,
+    ).toBe(2);
+  });
+
   it('reads an unversioned object as the current shape', () => {
     expect(migrateSettings({ language: 'de', task: 'translate' })).toMatchObject({
       language: 'de',

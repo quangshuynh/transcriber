@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { createRemoteSource, type ImportStatus } from '../lib/import/types';
+import { checkMediaUrl } from '../lib/import/url';
 import type { MediaInfo } from '../lib/media/types';
 import { createJobState, type JobStatus } from './job';
-import { awaitingInspection, nextJob } from './selectors';
+import { awaitingInspection, isImporting, needsImport, nextJob } from './selectors';
 import type { QueueItem } from './types';
 
 function info(overrides: Partial<MediaInfo> = {}): MediaInfo {
@@ -52,6 +54,23 @@ function item(id: string, status: JobStatus = 'waiting', extra: Partial<QueueIte
   return value;
 }
 
+/** An item from a link, its import at the given stage. */
+function remote(id: string, importStatus: ImportStatus, extra: Partial<QueueItem> = {}) {
+  const check = checkMediaUrl(`https://example.com/${id}.mp4`, {
+    allowPrivateNetwork: false,
+    pageProtocol: 'https:',
+  });
+  if (!check.ok) throw new Error('invalid link');
+  const source = createRemoteSource(check.descriptor, false);
+  const done = importStatus === 'ready' || importStatus === 'validating';
+  return item(id, 'waiting', {
+    file: done ? new File(['x'], `${id}.mp4`) : null,
+    probe: importStatus === 'ready' ? { status: 'ready', info: info() } : { status: 'pending' },
+    source: { ...source, import: { ...source.import, status: importStatus } },
+    ...extra,
+  });
+}
+
 describe('nextJob', () => {
   it('starts waiting files in the order they were added', () => {
     expect(nextJob([item('a', 'completed'), item('b'), item('c')])?.id).toBe('b');
@@ -100,10 +119,48 @@ describe('awaitingInspection', () => {
     expect(awaitingInspection([item('a', 'waiting', { probe: { status: 'pending' } })])).toBe(true);
   });
 
+  it('is true while media from a link is being downloaded or checked', () => {
+    for (const status of ['queued', 'connecting', 'downloading', 'validating'] as const) {
+      expect(awaitingInspection([remote('a', status)])).toBe(true);
+    }
+    for (const status of ['ready', 'failed', 'cancelled', 'interrupted'] as const) {
+      expect(awaitingInspection([remote('a', status)])).toBe(false);
+    }
+    // A cancelled job no longer waits for its download.
+    expect(awaitingInspection([remote('a', 'downloading', { job: createJobState() })])).toBe(true);
+    expect(
+      awaitingInspection([
+        remote('a', 'downloading', { job: { ...createJobState(), status: 'cancelled' } }),
+      ]),
+    ).toBe(false);
+  });
+
   it('ignores files that are not waiting or have no file to inspect', () => {
     expect(awaitingInspection([item('a', 'completed'), item('b')])).toBe(false);
     expect(awaitingInspection([item('a', 'cancelled', { probe: { status: 'pending' } })])).toBe(
       false,
     );
+  });
+});
+
+describe('imports', () => {
+  it('tells an import in progress from one that has to be imported again', () => {
+    expect(isImporting(remote('a', 'downloading'))).toBe(true);
+    expect(isImporting(remote('a', 'ready'))).toBe(false);
+    expect(isImporting(item('a'))).toBe(false);
+
+    expect(needsImport(remote('a', 'failed'))).toBe(true);
+    expect(needsImport(remote('a', 'interrupted'))).toBe(true);
+    // Imported, or its stored copy released after the transcript was finished.
+    expect(needsImport(remote('a', 'ready'))).toBe(false);
+    expect(needsImport(remote('a', 'ready', { file: null }))).toBe(true);
+    expect(needsImport(remote('a', 'downloading'))).toBe(false);
+    // Local files are never imported.
+    expect(needsImport(item('a', 'waiting', { file: null }))).toBe(false);
+  });
+
+  it('never starts a link whose media has not arrived', () => {
+    expect(nextJob([remote('a', 'downloading'), remote('b', 'ready')])?.id).toBe('b');
+    expect(nextJob([remote('a', 'validating')])).toBeNull();
   });
 });

@@ -40,6 +40,7 @@ import { effectiveDevice, effectiveModelId, getEngineManager } from './services/
 import { ACTIVE_STATUSES } from './state/job';
 import { isItemReady } from './state/selectors';
 import { useAppStore } from './state/store';
+import { importManager } from './services/import-manager';
 import { transcriptionController } from './services/transcription-controller';
 import { claimJob, syncJobClaims } from './services/job-locks';
 import { persistence, recordToItem } from './services/persistence';
@@ -99,6 +100,7 @@ export function App() {
   // The queue starts each waiting file as soon as it can while it runs (files added or
   // inspected later included), for as long as this page is open.
   useEffect(() => transcriptionController.connect(), []);
+  useEffect(() => importManager.connect(), []);
 
   // The jobs in this tab's list belong to it, so other tabs leave them alone (see job-locks).
   const itemIds = items.map((item) => item.id).join('\n');

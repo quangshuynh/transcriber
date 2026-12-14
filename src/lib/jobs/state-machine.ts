@@ -32,7 +32,8 @@ export type JobEvent =
  * its transcript has been saved.
  */
 const TRANSITIONS: Record<JobStatus, Partial<Record<JobEvent, JobStatus>>> = {
-  waiting: { prepare: 'preparing', cancel: 'cancelled' },
+  // A waiting file fails without starting when its media cannot be imported.
+  waiting: { prepare: 'preparing', cancel: 'cancelled', fail: 'failed' },
   preparing: {
     'load-model': 'loading-model',
     start: 'transcribing',
