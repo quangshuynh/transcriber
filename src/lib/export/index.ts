@@ -5,6 +5,7 @@ import {
   joinTexts,
   languageLabel,
   paragraphs,
+  sourceUrl,
   timeBlocks,
   type ExportDocument,
 } from './document';
@@ -18,6 +19,11 @@ export interface ExportOptions {
   markdown: MarkdownOptions;
   /** For plain text: put [HH:MM:SS] before each block. */
   textTimestamps: boolean;
+  /**
+   * Name an imported recording's link as its source (never with credentials, access tokens or
+   * signatures, which are removed before a link is kept). On unless turned off.
+   */
+  includeSourceUrl?: boolean;
 }
 
 export interface ExportFile {
@@ -46,9 +52,10 @@ export function toPlainText(
   document: ExportDocument,
   timestamps: boolean,
   intervalSec = 15,
+  includeSourceUrl = true,
 ): string {
   const header: string[] = [];
-  header.push(`Source: ${document.sourceName}`);
+  header.push(`Source: ${sourceUrl(document, includeSourceUrl) ?? document.sourceName}`);
   if (document.durationSec !== null)
     header.push(`Duration: ${formatTimestamp(document.durationSec)}`);
   const language = languageLabel(document);
@@ -66,12 +73,36 @@ export function toPlainText(
   return `${[header.join('\n'), ...body].join('\n\n').trim()}\n`;
 }
 
-export function toJson(document: ExportDocument): string {
+/** The JSON export's description of the source: the file, and for an import, its origin. */
+function jsonSource(document: ExportDocument, includeSourceUrl: boolean) {
+  const origin = document.origin;
+  const base = { name: document.sourceName, durationSec: document.durationSec };
+  if (!origin) return { ...base, type: 'file' };
+  return {
+    ...base,
+    type: 'url',
+    // The link (already without access parameters) only when links are exported.
+    ...(includeSourceUrl
+      ? {
+          url: origin.url,
+          host: origin.host,
+          urlRedacted: origin.redacted,
+          ...(origin.finalUrl ? { finalUrl: origin.finalUrl } : {}),
+        }
+      : {}),
+    contentType: origin.contentType,
+    sizeBytes: origin.sizeBytes,
+    container: origin.container,
+    importedAt: origin.importedAt ? new Date(origin.importedAt).toISOString() : null,
+  };
+}
+
+export function toJson(document: ExportDocument, includeSourceUrl = true): string {
   return `${JSON.stringify(
     {
       format: 'transcriber-transcript',
       version: 1,
-      source: { name: document.sourceName, durationSec: document.durationSec },
+      source: jsonSource(document, includeSourceUrl),
       language: document.language,
       task: document.task,
       model: document.model,
@@ -102,16 +133,22 @@ export function exportTranscript(
   format: ExportFormat,
   options: ExportOptions,
 ): ExportFile {
+  const includeSourceUrl = options.includeSourceUrl !== false;
   const content =
     format === 'md'
-      ? toMarkdown(document, options.markdown)
+      ? toMarkdown(document, { ...options.markdown, includeSourceUrl })
       : format === 'txt'
-        ? toPlainText(document, options.textTimestamps, options.markdown.intervalSec)
+        ? toPlainText(
+            document,
+            options.textTimestamps,
+            options.markdown.intervalSec,
+            includeSourceUrl,
+          )
         : format === 'srt'
           ? toSrt(document)
           : format === 'vtt'
             ? toVtt(document)
-            : toJson(document);
+            : toJson(document, includeSourceUrl);
   return {
     filename: outputFileName(document.sourceName, format, !document.complete),
     mimeType: MIME_TYPES[format],

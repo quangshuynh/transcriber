@@ -5,6 +5,7 @@ import {
   joinTexts,
   languageLabel,
   paragraphs,
+  sourceUrl,
   timeBlocks,
   type ExportDocument,
   type ExportSegment,
@@ -22,6 +23,21 @@ export interface MarkdownOptions {
   includeTimestamps: boolean;
   /** Seconds between timestamps; 0 puts a timestamp on every segment. */
   intervalSec: number;
+  /** Name an imported recording's link (without its access parameters) as the source. */
+  includeSourceUrl?: boolean;
+}
+
+/** Characters that never start Markdown syntax: a link made only of them is written as is. */
+const BARE_URL = /^https?:\/\/[A-Za-z0-9\-.:/?#@!&'+,;=%]+$/;
+const ENTITY = /&#?[a-z0-9]+;/i;
+
+/**
+ * A link written so Markdown shows it exactly: as is when it is plain, otherwise as an autolink
+ * (<...>), inside which nothing is interpreted. A serialized URL never contains spaces, < or >.
+ */
+export function markdownUrl(url: string): string {
+  if (BARE_URL.test(url) && !ENTITY.test(url)) return url;
+  return /[\s<>]/.test(url) ? escapeMarkdownInline(url) : `<${url}>`;
 }
 
 export function markdownPreset(preset: MarkdownPreset): MarkdownOptions {
@@ -83,7 +99,8 @@ export function toMarkdown(document: ExportDocument, options: MarkdownOptions): 
   const plain = options.preset === 'minimal';
   if (options.includeMetadata) {
     lines.push(`# ${escapeMarkdownBlock(baseName(document.sourceName)) || 'Transcript'}`, '');
-    lines.push(`- Source: ${escapeMarkdownInline(document.sourceName)}`);
+    const url = sourceUrl(document, options.includeSourceUrl !== false);
+    lines.push(`- Source: ${url ? markdownUrl(url) : escapeMarkdownInline(document.sourceName)}`);
     if (document.durationSec !== null)
       lines.push(`- Duration: ${formatTimestamp(document.durationSec)}`);
     const language = languageLabel(document);

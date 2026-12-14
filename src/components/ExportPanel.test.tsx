@@ -3,6 +3,8 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { unzipSync, strFromU8 } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRemoteSource } from '../lib/import/types';
+import { checkMediaUrl } from '../lib/import/url';
 import type { TranscriptSegment } from '../lib/transcript/types';
 import { createJobState, type JobState } from '../state/job';
 import { DEFAULT_SETTINGS } from '../state/settings';
@@ -50,6 +52,20 @@ function makeItem(job: Partial<JobState> = {}, name = 'my-video.mp4'): QueueItem
       progress: { ...base.progress, processedSec: 60, totalSec: 60 },
       ...job,
     },
+  };
+}
+
+/** An item whose media was imported from a signed link. */
+function importedItem(): QueueItem {
+  const check = checkMediaUrl(
+    'https://cdn.example.com/talks/keynote.mp4?X-Amz-Signature=secret123&v=2',
+    { allowPrivateNetwork: false, pageProtocol: 'https:' },
+  );
+  if (!check.ok) throw new Error('invalid link');
+  const source = createRemoteSource(check.descriptor, false);
+  return {
+    ...makeItem({}, 'keynote.mp4'),
+    source: { ...source, importedAt: 1, import: { ...source.import, status: 'ready' } },
   };
 }
 
@@ -190,6 +206,33 @@ describe('ExportPanel', () => {
     const entries = unzipSync(new Uint8Array(await saved[0]!.blob.arrayBuffer()));
     expect(Object.keys(entries).sort()).toEqual(['interview.md', 'my-video.md']);
     expect(strFromU8(entries['interview.md']!)).toContain('# interview');
+  });
+
+  it('names the link an imported recording came from, without its signature', async () => {
+    render(<ExportPanel item={importedItem()} completedItems={[]} />);
+    const preview = screen.getByTestId('export-preview');
+    expect(preview).toHaveTextContent('Source: https://cdn.example.com/talks/keynote.mp4?v=2');
+    expect(screen.getByText(/Access tokens and signatures in the link are left out/)).toBeVisible();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    const markdown = await saved[0]!.blob.text();
+    expect(markdown).toContain('- Source: https://cdn.example.com/talks/keynote.mp4?v=2');
+    expect(markdown).not.toContain('secret123');
+  });
+
+  it('leaves the link out when Source link is turned off, and remembers it', async () => {
+    render(<ExportPanel item={importedItem()} completedItems={[]} />);
+    const toggle = screen.getByRole('checkbox', { name: 'Source link' });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    expect(useAppStore.getState().settings.exportSourceUrl).toBe(false);
+    expect(screen.getByTestId('export-preview')).toHaveTextContent('Source: keynote.mp4');
+    expect(screen.getByTestId('export-preview')).not.toHaveTextContent('cdn.example.com');
+  });
+
+  it('offers the Source link choice only for imported recordings', () => {
+    render(<ExportPanel item={makeItem()} completedItems={[]} />);
+    expect(screen.queryByRole('checkbox', { name: 'Source link' })).toBeNull();
   });
 
   it('does not rebuild the export while only the text being decoded changes', () => {

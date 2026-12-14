@@ -15,6 +15,27 @@ export interface ExportSegment {
 }
 
 /**
+ * Where an imported recording came from (provenance). Only the link as it is shown is kept:
+ * credentials, access tokens and signatures are removed before a link is stored or exported.
+ */
+export interface ExportOrigin {
+  type: 'url';
+  /** The link without credentials or sensitive parameters. */
+  url: string;
+  host: string;
+  /** True when parameters were removed from the link. */
+  redacted: boolean;
+  /** Where the link led after redirects (also without sensitive parameters), if elsewhere. */
+  finalUrl: string | null;
+  /** The type the server reported. */
+  contentType: string | null;
+  sizeBytes: number | null;
+  /** Container recognized from the media itself. */
+  container: string | null;
+  importedAt: number | null;
+}
+
+/**
  * The canonical transcript every export format is generated from, so Markdown, text, subtitles,
  * and JSON always agree with each other.
  */
@@ -35,6 +56,8 @@ export interface ExportDocument {
   processedSec: number;
   segments: ExportSegment[];
   gaps: TranscriptGap[];
+  /** Set for media imported from a link; null for local files. */
+  origin: ExportOrigin | null;
 }
 
 export interface DocumentInput {
@@ -52,6 +75,7 @@ export interface DocumentInput {
   gaps: readonly TranscriptGap[];
   /** Export the model's original text instead of the edited text. */
   useOriginal?: boolean;
+  origin?: ExportOrigin | null;
 }
 
 export function buildExportDocument(input: DocumentInput): ExportDocument {
@@ -85,7 +109,27 @@ export function buildExportDocument(input: DocumentInput): ExportDocument {
     processedSec: input.processedSec,
     segments,
     gaps: [...input.gaps].sort((a, b) => a.start - b.start),
+    origin: input.origin ? cleanOrigin(input.origin) : null,
   };
+}
+
+function cleanOrigin(origin: ExportOrigin): ExportOrigin {
+  return {
+    ...origin,
+    url: stripUnsafeCharacters(origin.url),
+    host: stripUnsafeCharacters(origin.host),
+    finalUrl: origin.finalUrl === null ? null : stripUnsafeCharacters(origin.finalUrl),
+    contentType: origin.contentType === null ? null : stripUnsafeCharacters(origin.contentType),
+    container: origin.container === null ? null : stripUnsafeCharacters(origin.container),
+  };
+}
+
+/**
+ * The link to name as the source, or null to name the file: links are left out when the user
+ * turned them off, and local files have none.
+ */
+export function sourceUrl(document: ExportDocument, includeSourceUrl: boolean): string | null {
+  return includeSourceUrl && document.origin ? document.origin.url : null;
 }
 
 export function languageLabel(document: ExportDocument): string | null {
