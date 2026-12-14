@@ -198,6 +198,8 @@ describe('redactUrl', () => {
     'https://storage.googleapis.com/b/a.mp4?X-Goog-Signature=s3cr3t',
     'https://cdn.example.com/a.mp4?hdnts=exp%3D1~hmac%3Ds3cr3t',
     'https://cdn.example.com/a.mp4?t=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.s3cr3t',
+    // Discord attachment links: expiry, issue time, and signature.
+    'https://cdn.discordapp.com/attachments/1/2/a.mp4?ex=s3cr3t&is=s3cr3t&hm=s3cr3t&',
   ])('hides secrets in %s', (link) => {
     const { displayUrl, redacted } = redactUrl(link);
     expect(redacted).toBe(true);
