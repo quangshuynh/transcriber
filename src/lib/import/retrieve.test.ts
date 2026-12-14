@@ -305,7 +305,12 @@ describe('retrieveMedia', () => {
 
     expect(error.code).toBe('interrupted');
     expect(error.message).toContain('32.8 KB');
-    expect(error.info.hint).toContain('continue');
+    // Too little to continue from (it would be fetched again anyway): it starts over.
+    expect(error.info.hint).toBe('Retry to download it again.');
+
+    const later = await failure(run(server({ ...mediaReply(MP4), failAfter: 5 })));
+    expect(later.message).toContain('81.9 KB');
+    expect(later.info.hint).toBe('Retry to continue from where it stopped.');
   });
 
   it('gives up on a connection that stops sending', async () => {

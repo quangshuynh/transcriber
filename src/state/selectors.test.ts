@@ -3,7 +3,7 @@ import { createRemoteSource, type ImportStatus } from '../lib/import/types';
 import { checkMediaUrl } from '../lib/import/url';
 import type { MediaInfo } from '../lib/media/types';
 import { createJobState, type JobStatus } from './job';
-import { awaitingInspection, isImporting, needsImport, nextJob } from './selectors';
+import { awaitingInspection, canRetryImport, isImporting, needsImport, nextJob } from './selectors';
 import type { QueueItem } from './types';
 
 function info(overrides: Partial<MediaInfo> = {}): MediaInfo {
@@ -155,8 +155,22 @@ describe('imports', () => {
     expect(needsImport(remote('a', 'ready'))).toBe(false);
     expect(needsImport(remote('a', 'ready', { file: null }))).toBe(true);
     expect(needsImport(remote('a', 'downloading'))).toBe(false);
+    // A finished transcript needs no media.
+    expect(
+      needsImport(
+        remote('a', 'ready', { file: null, job: { ...createJobState(), status: 'completed' } }),
+      ),
+    ).toBe(false);
     // Local files are never imported.
     expect(needsImport(item('a', 'waiting', { file: null }))).toBe(false);
+  });
+
+  it('retries an import only from a link that was kept', () => {
+    const failed = remote('a', 'failed');
+    expect(canRetryImport(failed)).toBe(true);
+    // A signed link is not saved, so after a reload it has to be pasted again.
+    expect(canRetryImport({ ...failed, source: { ...failed.source!, url: null } })).toBe(false);
+    expect(canRetryImport(remote('a', 'downloading'))).toBe(false);
   });
 
   it('never starts a link whose media has not arrived', () => {

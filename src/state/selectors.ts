@@ -44,10 +44,20 @@ export function isImporting(item: QueueItem): boolean {
 /**
  * True for an item from a link whose media is not stored (the import failed, was cancelled or
  * interrupted, or its stored copy is gone): it has to be imported again before it can be
- * transcribed.
+ * transcribed. A finished transcript needs no media.
  */
 export function needsImport(item: QueueItem): boolean {
-  return item.source !== undefined && item.file === null && !isImporting(item);
+  return (
+    item.source !== undefined &&
+    item.file === null &&
+    !isImporting(item) &&
+    item.job.status !== 'completed'
+  );
+}
+
+/** True when an item's media can be imported again from the link it has. */
+export function canRetryImport(item: QueueItem): boolean {
+  return needsImport(item) && Boolean(item.source?.url);
 }
 
 /**

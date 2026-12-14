@@ -416,6 +416,32 @@ describe('URL imports in the transcription queue', () => {
     await waitFor(() => queueStatus() === 'idle');
   });
 
+  it('retries every failed import at once, but not cancelled ones', async () => {
+    const { manager } = setup({ status: 503, chunks: [] }, { status: 503, chunks: [] }, hanging());
+    const [first, second, third] = manager.importUrls(
+      [
+        link('https://media.example.com/a.mp4'),
+        link('https://media.example.com/b.mp4'),
+        link('https://media.example.com/c.mp4'),
+      ],
+      false,
+    ).added;
+    await waitFor(
+      () => importStatus(first!.id) === 'failed' && importStatus(second!.id) === 'failed',
+    );
+    await waitFor(() => importStatus(third!.id) === 'downloading');
+    manager.cancel(third!.id);
+    await waitFor(() => importStatus(third!.id) === 'cancelled');
+
+    server.queue(mediaReply(MP4), mediaReply(MP4));
+    expect(manager.retryAll()).toBe(2);
+    await waitFor(
+      () => importStatus(first!.id) === 'ready' && importStatus(second!.id) === 'ready',
+    );
+    expect(importStatus(third!.id)).toBe('cancelled');
+    expect(manager.retryAll()).toBe(0);
+  });
+
   it('cancels a download, releases what it stored, and can import it again', async () => {
     const { manager } = setup(hanging());
     const id = manager.importUrls([link('https://media.example.com/a.mp4')], false).added[0]!.id;

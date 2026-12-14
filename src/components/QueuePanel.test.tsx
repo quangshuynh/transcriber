@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { strFromU8, unzipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -129,6 +129,11 @@ function actions(): QueueActions {
     onSelectFile: vi.fn(),
     onRemove: vi.fn(),
     onSelectTrack: vi.fn(),
+    onCancelImport: vi.fn(),
+    onRetryImport: vi.fn(),
+    onReplaceLink: vi.fn(async () => true),
+    onCancelImports: vi.fn(),
+    onRetryImports: vi.fn(),
   };
 }
 
@@ -499,6 +504,175 @@ describe('rows for media from links', () => {
     expect(within(row('ready.mp4')).getByTestId('queue-status')).toHaveTextContent(
       'Waiting to transcribe',
     );
+  });
+
+  it('cancels a download in progress', async () => {
+    const handlers = panel([link('https://example.com/a.mp4', { status: 'downloading' })]);
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel import of a.mp4' }));
+    expect(handlers.onCancelImport).toHaveBeenCalledWith(row('a.mp4').dataset.itemId);
+    // Transcription's own retry is not offered for a link that has not arrived.
+    expect(within(row('a.mp4')).queryByRole('button', { name: /^Retry/ })).toBeNull();
+  });
+
+  it('retries a failed import, or resumes a download that kept what it received', async () => {
+    const error = describeImportError('unavailable', { status: 503 });
+    const interrupted = describeImportError('interrupted', {
+      receivedBytes: 500_000,
+      resumable: true,
+    });
+    const handlers = panel([
+      link('https://example.com/a.mp4', { status: 'failed', error }, 'failed'),
+      link(
+        'https://example.com/b.mp4',
+        { status: 'failed', error: interrupted, receivedBytes: 500_000, storage: 'opfs' },
+        'failed',
+      ),
+      link('https://example.com/c.mp4', { status: 'cancelled' }, 'cancelled'),
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Retry import of a.mp4' }));
+    expect(handlers.onRetryImport).toHaveBeenCalledWith(row('a.mp4').dataset.itemId);
+    expect(screen.getByRole('button', { name: 'Resume download of b.mp4' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Retry import of c.mp4' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Retry a.mp4' })).toBeNull();
+  });
+
+  it('imports from a replacement link once it has been checked', async () => {
+    vi.unstubAllGlobals();
+    const error = describeImportError('expired', { status: 403 });
+    const handlers = panel([
+      link(
+        'https://example.com/old.mp4?X-Amz-Signature=abc',
+        { status: 'failed', error },
+        'failed',
+      ),
+    ]);
+    const old = row('old.mp4');
+    await userEvent.click(within(old).getByRole('button', { name: 'Replace link of old.mp4' }));
+    const field = within(old).getByRole('textbox', { name: 'New link for this recording' });
+    expect(field).toHaveFocus();
+
+    await userEvent.type(field, 'https://www.youtube.com/watch?v=abc{Enter}');
+    expect(within(old).getByRole('alert')).toHaveTextContent('This is a YouTube video page');
+    expect(handlers.onReplaceLink).not.toHaveBeenCalled();
+
+    await userEvent.clear(field);
+    await userEvent.type(field, 'https://example.com/new.mp4?X-Amz-Signature=def{Enter}');
+    expect(handlers.onReplaceLink).toHaveBeenCalledTimes(1);
+    const [id, descriptor] = vi.mocked(handlers.onReplaceLink).mock.calls[0]!;
+    expect(id).toBe(old.dataset.itemId);
+    expect(descriptor).toMatchObject({
+      url: 'https://example.com/new.mp4?X-Amz-Signature=def',
+      displayUrl: 'https://example.com/new.mp4',
+    });
+    expect(within(old).queryByRole('textbox')).toBeNull();
+  });
+
+  it('explains a replacement link that another file already uses', async () => {
+    vi.unstubAllGlobals();
+    const handlers = actions();
+    vi.mocked(handlers.onReplaceLink).mockResolvedValue(false);
+    panel([link('https://example.com/a.mp4', { status: 'cancelled' }, 'cancelled')], {}, handlers);
+    await userEvent.click(screen.getByRole('button', { name: 'Replace link of a.mp4' }));
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'New link for this recording' }),
+      'https://example.com/b.mp4{Enter}',
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('already used by another file');
+  });
+
+  it('closes the replacement form with Escape and returns to its button', async () => {
+    panel([link('https://example.com/a.mp4', { status: 'cancelled' }, 'cancelled')]);
+    await userEvent.click(screen.getByRole('button', { name: 'Replace link of a.mp4' }));
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('textbox', { name: 'New link for this recording' })).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Replace link of a.mp4' })).toHaveFocus(),
+    );
+  });
+
+  it('keeps focus in the row when a download finishes under it', async () => {
+    const downloading = link('https://example.com/a.mp4', { status: 'downloading' });
+    const { rerender } = render(
+      <QueuePanel
+        items={[downloading]}
+        queue={INITIAL_QUEUE_STATE}
+        selectedItemId={null}
+        actions={actions()}
+      />,
+    );
+    screen.getByRole('button', { name: 'Cancel import of a.mp4' }).focus();
+    rerender(
+      <QueuePanel
+        items={[
+          {
+            ...downloading,
+            file: new File(['x'], 'a.mp4'),
+            probe: { status: 'ready', info: info(60) },
+            source: {
+              ...downloading.source!,
+              import: { ...downloading.source!.import, status: 'ready' },
+            },
+          },
+        ]}
+        queue={INITIAL_QUEUE_STATE}
+        selectedItemId={null}
+        actions={actions()}
+      />,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove a.mp4' })).toHaveFocus());
+  });
+
+  it('asks for a link that was not kept to be pasted again', () => {
+    const item = link('https://example.com/a.mp4', { status: 'interrupted' }, 'interrupted');
+    panel([{ ...item, source: { ...item.source!, url: null } }]);
+    const a = row('a.mp4');
+    expect(a).toHaveTextContent('Signed links are not saved in this browser.');
+    expect(within(a).queryByRole('button', { name: /Retry import|Resume download/ })).toBeNull();
+    expect(within(a).getByRole('button', { name: 'Paste link again for a.mp4' })).toBeEnabled();
+  });
+
+  it('offers nothing to import for a finished transcript whose media was released', () => {
+    panel([
+      link('https://example.com/done.mp4', { status: 'ready' }, 'completed', {
+        probe: { status: 'ready', info: info(60) },
+      }),
+    ]);
+    const done = row('done.mp4');
+    expect(within(done).getByTestId('queue-status')).toHaveTextContent('Completed');
+    expect(within(done).queryByRole('button', { name: /import|link/i })).toBeNull();
+  });
+
+  it('cancels or retries the imports of a batch together', async () => {
+    const handlers = panel([
+      link('https://example.com/1.mp4', { status: 'downloading' }),
+      link('https://example.com/2.mp4', { status: 'queued' }),
+      link('https://example.com/3.mp4', {
+        status: 'failed',
+        error: describeImportError('network'),
+      }),
+    ]);
+    const progress = screen.getByTestId('import-progress');
+    await userEvent.click(within(progress).getByRole('button', { name: 'Cancel imports' }));
+    expect(handlers.onCancelImports).toHaveBeenCalledTimes(1);
+    await userEvent.click(within(progress).getByRole('button', { name: 'Retry failed import' }));
+    expect(handlers.onRetryImports).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps offering to retry failed imports after the others finished', () => {
+    panel([
+      link('https://example.com/1.mp4', {
+        status: 'failed',
+        error: describeImportError('network'),
+      }),
+      link('https://example.com/2.mp4', {
+        status: 'failed',
+        error: describeImportError('network'),
+      }),
+    ]);
+    const progress = screen.getByTestId('import-progress');
+    expect(progress).toHaveTextContent('2 links could not be imported.');
+    expect(within(progress).queryByRole('progressbar')).toBeNull();
+    expect(within(progress).getByRole('button', { name: 'Retry 2 failed imports' })).toBeEnabled();
   });
 
   it('sums up the downloads of a batch', () => {

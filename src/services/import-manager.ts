@@ -4,6 +4,7 @@ import type { DownloadResult, StorageKind } from '../lib/import/download-handler
 import { describeImportError } from '../lib/import/errors';
 import {
   IMPORT_IN_PROGRESS,
+  RESUME_OVERLAP,
   createImportState,
   type ImportErrorInfo,
   type ImportState,
@@ -15,7 +16,7 @@ import type { ResumeInfo } from '../lib/import/retrieve';
 import { tryTransition } from '../lib/jobs/state-machine';
 import { sanitizeDisplayName } from '../lib/text/sanitize';
 import type { JobState } from '../state/job';
-import { isImporting, needsImport } from '../state/selectors';
+import { canRetryImport, isImporting, needsImport } from '../state/selectors';
 import { IMPORT_CONCURRENCY_CHOICES } from '../state/settings';
 import { useAppStore, type AddRemoteSummary } from '../state/store';
 import type { QueueItem } from '../state/types';
@@ -158,7 +159,7 @@ export class ImportManager {
    */
   retry(itemId: string): boolean {
     const item = findItem(itemId);
-    if (!item || !needsImport(item) || !item.source?.url) return false;
+    if (!item?.source || !canRetryImport(item)) return false;
     useAppStore.getState().updateItem(itemId, (current) => {
       if (!current.source) return current;
       const status = current.job.status;
@@ -185,6 +186,18 @@ export class ImportManager {
     this.schedule();
     if (item.source.import.autoTranscribe) this.queue.startIfIdle();
     return true;
+  }
+
+  /** Imports again every link whose download failed or was interrupted; returns how many. */
+  retryAll(): number {
+    const failed = useAppStore
+      .getState()
+      .items.filter(
+        (item) =>
+          canRetryImport(item) &&
+          (item.source?.import.status === 'failed' || item.source?.import.status === 'interrupted'),
+      );
+    return failed.filter((item) => this.retry(item.id)).length;
   }
 
   /**
@@ -305,7 +318,10 @@ export class ImportManager {
       return {
         outcome: 'failed',
         storage: storage ?? 'opfs',
-        error: describeImportError('interrupted', { receivedBytes: received, resumable: true }),
+        error: describeImportError('interrupted', {
+          receivedBytes: received,
+          resumable: received > RESUME_OVERLAP,
+        }),
         storedBytes: received,
       };
     }

@@ -140,6 +140,17 @@ export interface RemoteMediaMetadata {
   container: string | null;
 }
 
+/**
+ * Bytes downloaded again before a resume point, in case the last write before a crash was torn.
+ * A download that stored no more than this starts over instead of continuing.
+ */
+export const RESUME_OVERLAP = 64 * 1024;
+
+/** True when a stopped download kept enough to continue rather than start over. */
+export function canResumeDownload(state: Pick<ImportState, 'receivedBytes' | 'storage'>): boolean {
+  return state.storage !== null && state.receivedBytes > RESUME_OVERLAP;
+}
+
 /** Download progress in real byte counts. */
 export interface ImportProgress {
   receivedBytes: number;

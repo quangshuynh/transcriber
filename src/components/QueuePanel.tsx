@@ -9,6 +9,7 @@ import {
   FileArchive,
   LoaderCircle,
   Pause,
+  PenLine,
   Play,
   RotateCcw,
   Square,
@@ -19,13 +20,21 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { announce } from '../lib/announcer';
 import { exportTranscript } from '../lib/export';
-import { addFilesButton, focusAfterRender, mainLandmark } from '../lib/focus';
+import { addFilesButton, focusAfterRender, focusLost, mainLandmark } from '../lib/focus';
 import { formatBytes } from '../lib/format/bytes';
 import { formatDuration, formatTimestamp } from '../lib/format/time';
-import { IMPORT_STATUS_LABELS, type ImportStatus, type RemoteSource } from '../lib/import/types';
+import { pageRules } from '../lib/import/page-rules';
+import {
+  IMPORT_STATUS_LABELS,
+  canResumeDownload,
+  type ImportStatus,
+  type MediaSourceDescriptor,
+  type RemoteSource,
+} from '../lib/import/types';
+import { checkMediaUrl } from '../lib/import/url';
 import { computeProgress } from '../lib/jobs/progress';
 import { isActive, jobActions } from '../lib/jobs/state-machine';
 import { channelLabel, codecLabel, sampleRateLabel } from '../lib/media/formats';
@@ -43,7 +52,13 @@ import {
   summarizeQueue,
   type ImportSummary,
 } from '../state/queue-summary';
-import { isImporting, isItemReady, itemProblems, needsImport } from '../state/selectors';
+import {
+  canRetryImport,
+  isImporting,
+  isItemReady,
+  itemProblems,
+  needsImport,
+} from '../state/selectors';
 import type { Settings } from '../state/settings';
 import { useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
@@ -65,6 +80,16 @@ export interface QueueActions {
   onSelectFile: (id: string) => void;
   onRemove: (id: string) => void;
   onSelectTrack: (id: string, trackId: number) => void;
+  /** Stops a link's download; the item stays in the list, cancelled. */
+  onCancelImport: (id: string) => void;
+  /** Downloads a link's media again, continuing a download that stopped part-way. */
+  onRetryImport: (id: string) => void;
+  /** Gives an item a new link and imports from it; resolves false when it cannot be used. */
+  onReplaceLink: (id: string, descriptor: MediaSourceDescriptor) => Promise<boolean>;
+  /** Stops every download from a link. */
+  onCancelImports: () => void;
+  /** Downloads again every link whose import failed or was interrupted. */
+  onRetryImports: () => void;
 }
 
 interface QueuePanelProps {
@@ -251,7 +276,7 @@ export function QueuePanel({ items, queue, selectedItemId, actions }: QueuePanel
         </div>
       </div>
 
-      <QueueSummary items={items} queue={queue} />
+      <QueueSummary items={items} queue={queue} actions={actions} />
 
       {queue.status !== 'idle' ? (
         <div className="queue-controls" role="group" aria-label="Queue controls">
@@ -305,7 +330,15 @@ export function QueuePanel({ items, queue, selectedItemId, actions }: QueuePanel
   );
 }
 
-function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState }) {
+function QueueSummary({
+  items,
+  queue,
+  actions,
+}: {
+  items: QueueItem[];
+  queue: QueueState;
+  actions: QueueActions;
+}) {
   const running = queue.status === 'running' || queue.status === 'stopping';
   const now = useNow(running);
   const summary = summarizeQueue(items, queue, now);
@@ -342,7 +375,11 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
       ) : null}
       {headline ? <p className="queue-summary__headline">{headline}</p> : null}
       <QueueTape items={items} percent={percent} />
-      <ImportProgress imports={summarizeImports(items)} />
+      <ImportProgress
+        imports={summarizeImports(items)}
+        onCancel={actions.onCancelImports}
+        onRetry={actions.onRetryImports}
+      />
       <dl className="stats queue-summary__stats">
         <div>
           <dt>Files</dt>
@@ -413,9 +450,49 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
 }
 
 /** Downloads from links, all together, while any are in progress. */
-function ImportProgress({ imports }: { imports: ImportSummary }) {
+function ImportProgress({
+  imports,
+  onCancel,
+  onRetry,
+}: {
+  imports: ImportSummary;
+  onCancel: () => void;
+  onRetry: () => void;
+}) {
   const pending = imports.queued + imports.active;
-  if (pending === 0) return null;
+  if (pending === 0 && imports.retryable === 0) return null;
+  const retryLabel =
+    imports.retryable === 1 ? 'Retry failed import' : `Retry ${imports.retryable} failed imports`;
+  const buttons = (
+    <div className="import-progress__actions">
+      {pending > 0 ? (
+        <button type="button" className="button button--small" onClick={onCancel}>
+          <Ban size={14} aria-hidden="true" />
+          {pending === 1 ? 'Cancel import' : 'Cancel imports'}
+        </button>
+      ) : null}
+      {imports.retryable > 0 ? (
+        <button type="button" className="button button--small" onClick={onRetry}>
+          <RotateCcw size={14} aria-hidden="true" />
+          {retryLabel}
+        </button>
+      ) : null}
+    </div>
+  );
+  if (pending === 0) {
+    return (
+      <div className="import-progress" data-testid="import-progress">
+        <p className="import-progress__text">
+          <span>
+            {imports.retryable === 1
+              ? '1 link could not be imported.'
+              : `${imports.retryable} links could not be imported.`}
+          </span>
+        </p>
+        {buttons}
+      </div>
+    );
+  }
   const parts = [];
   if (imports.active > 0) parts.push(`${imports.active} in progress`);
   if (imports.queued > 0) parts.push(`${imports.queued} waiting`);
@@ -442,6 +519,7 @@ function ImportProgress({ imports }: { imports: ImportSummary }) {
         label="Downloads from links"
         valueText={bytes ?? 'Starting'}
       />
+      {buttons}
     </div>
   );
 }
@@ -502,6 +580,10 @@ interface QueueRowProps {
 }
 
 /** One file. Rows only re-render when their own file changes. */
+/** Where focus goes in a row whose focused control went away. */
+const ROW_FOCUS_TARGETS =
+  '.queue-row__actions button:not([disabled]), [data-remove]:not([disabled])';
+
 const QueueRow = memo(function QueueRow({
   item,
   selected,
@@ -553,8 +635,31 @@ const QueueRow = memo(function QueueRow({
   const processedSec =
     status === 'completed' && totalSec !== null ? totalSec : job.progress.processedSec;
 
+  const rowRef = useRef<HTMLLIElement>(null);
+  /** Focus is somewhere in this row (it stays set when the focused control is removed). */
+  const hadFocus = useRef(false);
+  const importStatus = source?.import.status;
+  // An import changes the row's controls on its own (a download finishing removes its Cancel
+  // button): focus on a control that went away moves to the row's next control instead of
+  // falling back to the top of the page.
+  useEffect(() => {
+    if (!hadFocus.current || !focusLost()) return;
+    rowRef.current?.querySelector<HTMLElement>(ROW_FOCUS_TARGETS)?.focus();
+  }, [importStatus]);
+
   return (
     <li
+      ref={rowRef}
+      onFocus={() => (hadFocus.current = true)}
+      onBlur={(event) => {
+        const left = event.target;
+        // Moving focus elsewhere clears the claim; a control removed from the page keeps it.
+        queueMicrotask(() => {
+          if (left.isConnected && !rowRef.current?.contains(document.activeElement)) {
+            hadFocus.current = false;
+          }
+        });
+      }}
       className="queue-row"
       data-testid="queue-row"
       data-item-id={item.id}
@@ -709,6 +814,15 @@ const QueueRow = memo(function QueueRow({
           settings={settings}
           actions={actions}
         />
+        {source && needsImport(item) ? (
+          <ReplaceLink
+            name={name}
+            itemId={item.id}
+            hasLink={source.url !== null}
+            allowPrivateNetwork={settings.allowLocalNetworkImports}
+            onReplace={actions.onReplaceLink}
+          />
+        ) : null}
       </div>
       <button
         type="button"
@@ -771,7 +885,40 @@ function QueueRowActions({
       </button>,
     );
   }
-  if (needsFile) {
+  const source = item.source;
+  if (source && isImporting(item)) {
+    buttons.push(
+      <button
+        key="cancel-import"
+        type="button"
+        className="button button--small"
+        data-cancel-import
+        aria-label={`Cancel import of ${name}`}
+        onClick={() => actions.onCancelImport(item.id)}
+      >
+        <Ban size={14} aria-hidden="true" />
+        Cancel import
+      </button>,
+    );
+  } else if (source && needsImport(item)) {
+    if (canRetryImport(item)) {
+      // Part of the media is kept when the download can continue where it stopped.
+      const resume = canResumeDownload(source.import);
+      buttons.push(
+        <button
+          key="retry-import"
+          type="button"
+          className="button button--small"
+          data-retry-import
+          aria-label={resume ? `Resume download of ${name}` : `Retry import of ${name}`}
+          onClick={() => actions.onRetryImport(item.id)}
+        >
+          <RotateCcw size={14} aria-hidden="true" />
+          {resume ? 'Resume download' : 'Retry import'}
+        </button>,
+      );
+    }
+  } else if (needsFile) {
     buttons.push(
       <button
         key="select"
@@ -800,6 +947,148 @@ function QueueRowActions({
   }
   if (buttons.length === 0) return null;
   return <div className="queue-row__actions">{buttons}</div>;
+}
+
+/**
+ * Gives a link item a new link, for example when a signed link expired, or when the link was not
+ * kept (signed links are not saved in the browser). Checked like any link before it is used.
+ */
+function ReplaceLink({
+  name,
+  itemId,
+  hasLink,
+  allowPrivateNetwork,
+  onReplace,
+}: {
+  name: string;
+  itemId: string;
+  hasLink: boolean;
+  allowPrivateNetwork: boolean;
+  onReplace: QueueActions['onReplaceLink'];
+}) {
+  const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [error, setError] = useState<{ message: string; hint?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    setText('');
+    setError(null);
+    focusAfterRender(() => openRef.current);
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const check = checkMediaUrl(text, pageRules(allowPrivateNetwork));
+    if (!check.ok) {
+      setError(check.error);
+      inputRef.current?.focus();
+      return;
+    }
+    setBusy(true);
+    const replaced = await onReplace(itemId, check.descriptor);
+    setBusy(false);
+    if (!replaced) {
+      setError({
+        message: 'This link is already used by another file in the queue.',
+        hint: 'Use a different link, or remove the other file first.',
+      });
+      inputRef.current?.focus();
+      return;
+    }
+    setOpen(false);
+    setText('');
+    setError(null);
+    announce(`Importing ${name} from the new link.`);
+  };
+
+  if (!open) {
+    return (
+      <div className="queue-row__actions">
+        {hasLink ? null : (
+          <p className="field-hint queue-row__hint">
+            Signed links are not saved in this browser. Paste the link again to import it.
+          </p>
+        )}
+        <button
+          ref={openRef}
+          type="button"
+          className="button button--small button--ghost"
+          data-replace-link
+          aria-label={hasLink ? `Replace link of ${name}` : `Paste link again for ${name}`}
+          onClick={() => setOpen(true)}
+        >
+          <PenLine size={14} aria-hidden="true" />
+          {hasLink ? 'Replace link' : 'Paste link again'}
+        </button>
+      </div>
+    );
+  }
+  const inputId = `${id}-link`;
+  const errorId = `${id}-error`;
+  return (
+    <form
+      className="replace-link"
+      noValidate
+      onSubmit={(event) => void submit(event)}
+      aria-label={`New link for ${name}`}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <label htmlFor={inputId} className="field-label">
+        New link for this recording
+      </label>
+      <input
+        ref={inputRef}
+        id={inputId}
+        className="input replace-link__input"
+        type="text"
+        inputMode="url"
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        placeholder="https://example.com/video.mp4"
+        value={text}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+        onChange={(event) => {
+          setText(event.currentTarget.value);
+          if (error) setError(null);
+        }}
+      />
+      {error ? (
+        <div id={errorId} className="notice notice--error" role="alert">
+          <CircleX size={16} aria-hidden="true" />
+          <div>
+            <p>{error.message}</p>
+            {error.hint ? <p className="notice__hint">{error.hint}</p> : null}
+          </div>
+        </div>
+      ) : null}
+      <div className="queue-row__actions">
+        <button type="submit" className="button button--small button--inverse" disabled={busy}>
+          Import from this link
+        </button>
+        <button type="button" className="button button--small button--ghost" onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
 }
 
 export function ProblemMessage({ problem }: { problem: MediaProblem }) {

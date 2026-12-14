@@ -18,6 +18,7 @@ import { ModelStatus } from './components/ModelStatus';
 import { PrivacyDetails, PrivacyNote } from './components/PrivacyNote';
 import { ProcessingSettings } from './components/ProcessingSettings';
 import { QueuePanel, type QueueActions } from './components/QueuePanel';
+import { ImportSettings } from './components/ImportSettings';
 import { SettingsDialog } from './components/SettingsDialog';
 import { TranscriptionOptions } from './components/TranscriptionOptions';
 import { TranscriptEditor } from './components/TranscriptEditor';
@@ -75,6 +76,13 @@ function describeAdded(added: number, duplicates: number, reattached = 0, mismat
     );
   }
   return parts.join(' ');
+}
+
+/** A control in a queue row, found by its data attribute. */
+function rowControl(itemId: string, selector: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(
+    `[data-testid="queue-row"][data-item-id="${itemId}"] ${selector}:not([disabled])`,
+  );
 }
 
 export function App() {
@@ -145,7 +153,7 @@ export function App() {
     // Media from a link is downloaded again instead (continuing where the download stopped).
     if (needsImport(item)) {
       if (!importManager.retry(item.id)) {
-        announce('This link can no longer be used. Remove it and import the media again.');
+        announce('This link is not saved in the browser. Paste the link again to import it.');
       }
       return;
     }
@@ -314,6 +322,49 @@ export function App() {
         remove();
       },
       onSelectTrack: (id, trackId) => useAppStore.getState().selectTrack(id, trackId),
+      onCancelImport: (id) => {
+        const item = find(id);
+        importManager.cancel(id);
+        if (item) announce(`Import of ${sanitizeDisplayName(item.name)} cancelled.`);
+        // The Cancel button is replaced by Retry in the same row.
+        focusAfterRender(
+          () => rowControl(id, '[data-retry-import]'),
+          () => rowControl(id, '[data-remove]'),
+          mainLandmark,
+        );
+      },
+      onRetryImport: (id) => {
+        const item = find(id);
+        if (!importManager.retry(id)) {
+          announce('This link is not saved in the browser. Paste the link again to import it.');
+          return;
+        }
+        if (item) announce(`Importing ${sanitizeDisplayName(item.name)} again.`);
+        focusAfterRender(
+          () => rowControl(id, '[data-cancel-import]'),
+          () => rowControl(id, '[data-remove]'),
+          mainLandmark,
+        );
+      },
+      onReplaceLink: async (id, descriptor) => {
+        const replaced = await importManager.replaceUrl(id, descriptor);
+        if (replaced) {
+          focusAfterRender(
+            () => rowControl(id, '[data-cancel-import]'),
+            () => rowControl(id, '[data-remove]'),
+            mainLandmark,
+          );
+        }
+        return replaced;
+      },
+      onCancelImports: () => {
+        const count = importManager.cancelAll();
+        announce(count === 1 ? '1 import cancelled.' : `${count} imports cancelled.`);
+      },
+      onRetryImports: () => {
+        const count = importManager.retryAll();
+        announce(count === 1 ? 'Importing 1 link again.' : `Importing ${count} links again.`);
+      },
     };
   }, [resumeItem]);
 
@@ -604,6 +655,11 @@ export function App() {
           locked={busy}
           onDownload={loadModel}
           refreshKey={engine.status}
+        />
+        <ImportSettings
+          concurrency={settings.importConcurrency}
+          allowLocalNetwork={settings.allowLocalNetworkImports}
+          onChange={updateSettings}
         />
         <HistorySettings
           persistHistory={settings.persistHistory}

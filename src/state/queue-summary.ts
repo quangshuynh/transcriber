@@ -1,7 +1,7 @@
 import { selectedTrack } from '../lib/media/validation';
 import { ACTIVE_STATUSES, type JobState } from './job';
 import { queueElapsedMs, type QueueState } from './queue';
-import { isImporting, isItemReady } from './selectors';
+import { canRetryImport, isImporting, isItemReady } from './selectors';
 import type { QueueItem } from './types';
 
 /** Work measured in this run before the queue estimates the time left (see lib/jobs/progress). */
@@ -149,6 +149,8 @@ export interface ImportSummary {
   imported: number;
   /** Failed or interrupted imports that need to be retried. */
   failed: number;
+  /** Of those, the ones that still have a link to retry from. */
+  retryable: number;
   cancelled: number;
   /** Bytes received by the downloads still in progress. */
   receivedBytes: number;
@@ -164,6 +166,7 @@ export function summarizeImports(items: readonly QueueItem[]): ImportSummary {
     active: 0,
     imported: 0,
     failed: 0,
+    retryable: 0,
     cancelled: 0,
     receivedBytes: 0,
     totalBytes: 0,
@@ -190,6 +193,7 @@ export function summarizeImports(items: readonly QueueItem[]): ImportSummary {
       case 'failed':
       case 'interrupted':
         summary.failed += 1;
+        if (canRetryImport(item)) summary.retryable += 1;
         break;
       case 'cancelled':
         summary.cancelled += 1;

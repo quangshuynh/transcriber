@@ -1,7 +1,7 @@
 import { SNIFF_BYTES, sniffContent, type ContentSniff } from '../media/sniff';
 import { ImportError, importError } from './errors';
 import { mediaFileName } from './filename';
-import type { ImportProgress, RemoteMediaMetadata } from './types';
+import { RESUME_OVERLAP, type ImportProgress, type RemoteMediaMetadata } from './types';
 import { checkRedirectTarget, looksSigned, redactUrl } from './url';
 
 /**
@@ -63,8 +63,7 @@ export interface RetrievedMedia {
   resumedFrom: number;
 }
 
-/** Bytes downloaded again before a resume point, in case the last write before a crash was torn. */
-export const RESUME_OVERLAP = 64 * 1024;
+export { RESUME_OVERLAP };
 /** How often stored data is made durable during a download. */
 const FLUSH_EVERY_BYTES = 8 * 1024 * 1024;
 const DEFAULT_STALL_TIMEOUT_MS = 60_000;
@@ -360,7 +359,7 @@ export async function retrieveMedia(
           if (outer.aborted) throw importError('cancelled');
           throw importError('interrupted', {
             receivedBytes: offset + written,
-            resumable: offset + written > 0,
+            resumable: offset + written > RESUME_OVERLAP,
           });
         }
         if (result.done) break;

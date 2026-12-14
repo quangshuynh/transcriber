@@ -2,7 +2,8 @@ import { ClipboardPaste, CircleX } from 'lucide-react';
 import { useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
 import { announce } from '../lib/announcer';
 import type { ImportErrorInfo, MediaSourceDescriptor } from '../lib/import/types';
-import { checkMediaUrl, type UrlRules } from '../lib/import/url';
+import { pageRules } from '../lib/import/page-rules';
+import { checkMediaUrl } from '../lib/import/url';
 import { sanitizeDisplayName } from '../lib/text/sanitize';
 import type { AddRemoteSummary } from '../state/store';
 import { UrlBatch } from './UrlBatch';
@@ -41,13 +42,6 @@ function linesOf(text: string): string[] {
     .split(/\r\n|\r|\n/)
     .map((line) => line.trim())
     .filter((line) => line !== '');
-}
-
-function pageRules(allowPrivateNetwork: boolean): UrlRules {
-  return {
-    allowPrivateNetwork,
-    pageProtocol: typeof location === 'undefined' ? null : location.protocol,
-  };
 }
 
 /**

@@ -219,8 +219,10 @@ describe('summarizeImports', () => {
   if (!check.ok) throw new Error('invalid link');
   const remote = (status: ImportStatus, receivedBytes = 0, totalBytes: number | null = null) => {
     const source = createRemoteSource(check.descriptor, false);
+    const arrived = status === 'ready';
     return {
       ...file(status, 'waiting', null),
+      file: arrived ? new File(['x'], 'a.mp4') : null,
       source: { ...source, import: { ...source.import, status, receivedBytes, totalBytes } },
     };
   };
@@ -243,6 +245,7 @@ describe('summarizeImports', () => {
       active: 2,
       imported: 1,
       failed: 2,
+      retryable: 2,
       cancelled: 1,
       receivedBytes: 60,
       totalBytes: 150,
