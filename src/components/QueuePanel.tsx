@@ -36,7 +36,13 @@ import { exportOptionsFrom, itemDocument, saveExport, saveZip } from '../service
 import { retryableGaps } from '../services/transcription-controller';
 import { STATUS_LABELS, type JobStatus } from '../state/job';
 import type { QueueState } from '../state/queue';
-import { jobPercent, recordingSec, summarizeQueue } from '../state/queue-summary';
+import {
+  jobPercent,
+  recordingSec,
+  summarizeImports,
+  summarizeQueue,
+  type ImportSummary,
+} from '../state/queue-summary';
 import { isImporting, isItemReady, itemProblems, needsImport } from '../state/selectors';
 import type { Settings } from '../state/settings';
 import { useAppStore } from '../state/store';
@@ -336,6 +342,7 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
       ) : null}
       {headline ? <p className="queue-summary__headline">{headline}</p> : null}
       <QueueTape items={items} percent={percent} />
+      <ImportProgress imports={summarizeImports(items)} />
       <dl className="stats queue-summary__stats">
         <div>
           <dt>Files</dt>
@@ -401,6 +408,40 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
           </>
         ) : null}
       </dl>
+    </div>
+  );
+}
+
+/** Downloads from links, all together, while any are in progress. */
+function ImportProgress({ imports }: { imports: ImportSummary }) {
+  const pending = imports.queued + imports.active;
+  if (pending === 0) return null;
+  const parts = [];
+  if (imports.active > 0) parts.push(`${imports.active} in progress`);
+  if (imports.queued > 0) parts.push(`${imports.queued} waiting`);
+  if (imports.imported > 0) parts.push(`${imports.imported} imported`);
+  if (imports.failed > 0) parts.push(`${imports.failed} failed`);
+  const bytes =
+    imports.totalBytes !== null && imports.totalBytes > 0
+      ? `${formatBytes(imports.receivedBytes)} of ${formatBytes(imports.totalBytes)}`
+      : imports.receivedBytes > 0
+        ? `${formatBytes(imports.receivedBytes)} downloaded`
+        : null;
+  return (
+    <div className="import-progress" data-testid="import-progress">
+      <p className="import-progress__text">
+        <span>{`Importing ${plural(pending, 'link', 'links')}: ${parts.join(', ')}.`}</span>
+        {bytes ? <span className="tabular">{bytes}</span> : null}
+      </p>
+      <ProgressBar
+        value={
+          imports.totalBytes !== null && imports.totalBytes > 0
+            ? imports.receivedBytes / imports.totalBytes
+            : null
+        }
+        label="Downloads from links"
+        valueText={bytes ?? 'Starting'}
+      />
     </div>
   );
 }
@@ -504,9 +545,11 @@ const QueueRow = memo(function QueueRow({
   const label = state.label;
   const importError = source && needsImport(item) ? source.import.error : null;
   const download = source && importing ? downloadText(source) : null;
-  const sizeBytes = item.file
-    ? item.size
-    : (source?.import.totalBytes ?? source?.metadata?.totalBytes ?? null);
+  // A link's size is known once the server announces it (a local file's always is).
+  const sizeBytes =
+    !source || item.file
+      ? item.size
+      : (source.import.totalBytes ?? source.metadata?.totalBytes ?? null);
   const processedSec =
     status === 'completed' && totalSec !== null ? totalSec : job.progress.processedSec;
 

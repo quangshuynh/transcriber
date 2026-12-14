@@ -3,6 +3,9 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { strFromU8, unzipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describeImportError } from '../lib/import/errors';
+import { createRemoteSource, type ImportState } from '../lib/import/types';
+import { checkMediaUrl } from '../lib/import/url';
 import type { MediaInfo } from '../lib/media/types';
 import { createJobState, type JobState, type JobStatus } from '../state/job';
 import { INITIAL_QUEUE_STATE, type QueueState } from '../state/queue';
@@ -81,6 +84,37 @@ function file(
 
 const segment = (text: string, start = 1) => ({ id: `s${start}`, start, end: start + 2, text });
 
+/** The real URL class: the tests below replace the global one to capture downloads. */
+const RealURL = URL;
+
+/** A queue item for media from a link, its import in the given state. */
+function link(
+  url: string,
+  importState: Partial<ImportState>,
+  status: JobStatus = 'waiting',
+  extra: Partial<QueueItem> = {},
+): QueueItem {
+  const stubbed = globalThis.URL;
+  globalThis.URL = RealURL;
+  let check: ReturnType<typeof checkMediaUrl>;
+  try {
+    check = checkMediaUrl(url, { allowPrivateNetwork: false, pageProtocol: 'https:' });
+  } finally {
+    globalThis.URL = stubbed;
+  }
+  if (!check.ok) throw new Error('invalid link');
+  const source = createRemoteSource(check.descriptor, false);
+  const name = new RealURL(url).pathname.split('/').pop() ?? 'media';
+  return {
+    ...file(name, status, 60),
+    file: null,
+    size: 0,
+    probe: { status: 'pending' },
+    source: { ...source, import: { ...source.import, ...importState } },
+    ...extra,
+  };
+}
+
 function actions(): QueueActions {
   return {
     onStart: vi.fn(),
@@ -154,6 +188,11 @@ describe('queue rows', () => {
       within(done).getByRole('button', { name: 'Download Markdown transcript of done.mp4' }),
     ).toBeEnabled();
     expect(within(done).getByRole('button', { name: 'View transcript of done.mp4' })).toBeEnabled();
+  });
+
+  it('shows the size of a restored file whose original is not selected yet', () => {
+    panel([{ ...file('restored.mp4', 'interrupted', 60), file: null }]);
+    expect(row('restored.mp4')).toHaveTextContent('1.23 GB');
   });
 
   it('shows size and length, and nothing to view for a file that is waiting', () => {
@@ -380,5 +419,109 @@ describe('queue controls', () => {
     expect(screen.queryByRole('button', { name: 'Remove completed' })).toBeNull();
     expect(screen.queryByRole('button', { name: /as ZIP/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Clear queue' })).toBeEnabled();
+  });
+});
+
+describe('rows for media from links', () => {
+  it('shows a download in progress with the bytes received', () => {
+    panel([
+      link('https://cdn.example.com/talks/keynote.mp4?X-Amz-Signature=secret', {
+        status: 'downloading',
+        receivedBytes: 40_000_000,
+        totalBytes: 100_000_000,
+      }),
+    ]);
+    const keynote = row('keynote.mp4');
+    expect(keynote).toHaveAttribute('data-import-status', 'downloading');
+    expect(within(keynote).getByTestId('queue-status')).toHaveTextContent('Downloading');
+    expect(keynote.querySelector('[data-status-icon="import-downloading"]')).not.toBeNull();
+    const progress = within(keynote).getByRole('progressbar', { name: 'Download of keynote.mp4' });
+    expect(progress).toHaveAttribute('aria-valuenow', '40');
+    expect(keynote).toHaveTextContent('40 MB of 100 MB');
+    // Where it came from, without the signature.
+    expect(keynote).toHaveTextContent('Imported from https://cdn.example.com/talks/keynote.mp4');
+    expect(keynote).not.toHaveTextContent('secret');
+    // It can be removed while it downloads.
+    expect(within(keynote).getByRole('button', { name: 'Remove keynote.mp4' })).toBeEnabled();
+  });
+
+  it('shows an unknown size as indeterminate progress', () => {
+    panel([link('https://example.com/a.mp3', { status: 'downloading', receivedBytes: 5_000_000 })]);
+    const progress = within(row('a.mp3')).getByRole('progressbar', { name: 'Download of a.mp3' });
+    expect(progress).not.toHaveAttribute('aria-valuenow');
+    expect(progress).toHaveAttribute('data-indeterminate', 'true');
+    expect(row('a.mp3')).toHaveTextContent('5 MB downloaded');
+    expect(row('a.mp3')).toHaveTextContent('SizeUnknown');
+  });
+
+  it('labels each stage of an import', () => {
+    panel([
+      link('https://example.com/1.mp4', { status: 'queued' }),
+      link('https://example.com/2.mp4', { status: 'connecting' }),
+      link('https://example.com/3.mp4', { status: 'validating' }),
+    ]);
+    expect(within(row('1.mp4')).getByTestId('queue-status')).toHaveTextContent('Waiting to import');
+    expect(within(row('2.mp4')).getByTestId('queue-status')).toHaveTextContent('Connecting');
+    expect(row('2.mp4')).toHaveTextContent('Connecting to example.com…');
+    expect(within(row('3.mp4')).getByTestId('queue-status')).toHaveTextContent('Validating media');
+  });
+
+  it('explains a failed import with what to do about it', () => {
+    const error = describeImportError('not-found', { status: 404 });
+    panel([
+      link('https://example.com/gone.mp4', { status: 'failed', error }, 'failed', {
+        job: { ...createJobState(), status: 'failed', error: error.message },
+      }),
+    ]);
+    const gone = row('gone.mp4');
+    expect(within(gone).getByTestId('queue-status')).toHaveTextContent('Import failed');
+    expect(gone.querySelector('[data-import-error="not-found"]')).not.toBeNull();
+    expect(gone).toHaveTextContent(error.message);
+    if (error.hint) expect(gone).toHaveTextContent(error.hint);
+    // The message is shown once, not again as the job's error.
+    expect(within(gone).getAllByText(error.message)).toHaveLength(1);
+    expect(gone).not.toHaveTextContent('Select the original file');
+  });
+
+  it('waits to be transcribed once its media has arrived', () => {
+    panel([
+      link(
+        'https://example.com/ready.mp4',
+        { status: 'ready', receivedBytes: 1000, totalBytes: 1000 },
+        'waiting',
+        {
+          file: new File(['x'], 'ready.mp4'),
+          size: 1000,
+          probe: { status: 'ready', info: info(60) },
+        },
+      ),
+    ]);
+    expect(within(row('ready.mp4')).getByTestId('queue-status')).toHaveTextContent(
+      'Waiting to transcribe',
+    );
+  });
+
+  it('sums up the downloads of a batch', () => {
+    panel([
+      link('https://example.com/1.mp4', {
+        status: 'downloading',
+        receivedBytes: 10_000_000,
+        totalBytes: 20_000_000,
+      }),
+      link('https://example.com/2.mp4', {
+        status: 'downloading',
+        receivedBytes: 5_000_000,
+        totalBytes: 20_000_000,
+      }),
+      link('https://example.com/3.mp4', { status: 'queued' }),
+      link('https://example.com/4.mp4', {
+        status: 'failed',
+        error: describeImportError('network'),
+      }),
+    ]);
+    const progress = screen.getByTestId('import-progress');
+    expect(progress).toHaveTextContent('Importing 3 links: 2 in progress, 1 waiting, 1 failed.');
+    expect(progress).toHaveTextContent('15 MB of 40 MB');
+    expect(within(progress).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '37.5');
   });
 });

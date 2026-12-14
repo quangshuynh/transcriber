@@ -137,3 +137,65 @@ export function summarizeQueue(
   }
   return summary;
 }
+
+export interface ImportSummary {
+  /** Items from links. */
+  total: number;
+  /** Waiting for a download slot. */
+  queued: number;
+  /** Connecting, downloading, or being checked. */
+  active: number;
+  /** Media arrived (some of it may since have been released after transcription). */
+  imported: number;
+  /** Failed or interrupted imports that need to be retried. */
+  failed: number;
+  cancelled: number;
+  /** Bytes received by the downloads still in progress. */
+  receivedBytes: number;
+  /** Their total size; null while any of them has not announced its size. */
+  totalBytes: number | null;
+}
+
+/** Progress of the imports from links, overall: what a batch of links is doing. */
+export function summarizeImports(items: readonly QueueItem[]): ImportSummary {
+  const summary: ImportSummary = {
+    total: 0,
+    queued: 0,
+    active: 0,
+    imported: 0,
+    failed: 0,
+    cancelled: 0,
+    receivedBytes: 0,
+    totalBytes: 0,
+  };
+  for (const item of items) {
+    const state = item.source?.import;
+    if (!state) continue;
+    summary.total += 1;
+    switch (state.status) {
+      case 'queued':
+        summary.queued += 1;
+        break;
+      case 'connecting':
+      case 'downloading':
+      case 'validating':
+        summary.active += 1;
+        summary.receivedBytes += state.receivedBytes;
+        if (state.status === 'connecting' || state.totalBytes === null) summary.totalBytes = null;
+        else if (summary.totalBytes !== null) summary.totalBytes += state.totalBytes;
+        break;
+      case 'ready':
+        summary.imported += 1;
+        break;
+      case 'failed':
+      case 'interrupted':
+        summary.failed += 1;
+        break;
+      case 'cancelled':
+        summary.cancelled += 1;
+        break;
+    }
+  }
+  if (summary.active === 0) summary.totalBytes = null;
+  return summary;
+}

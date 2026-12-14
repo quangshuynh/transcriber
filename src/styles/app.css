@@ -665,6 +665,12 @@
   padding: var(--space-5) var(--space-6);
 }
 
+.url-import__form,
+.url-batch__form {
+  display: grid;
+  gap: var(--space-3);
+}
+
 .url-import .field-label {
   margin-bottom: 0;
 }
@@ -711,6 +717,51 @@
 }
 
 .url-import__details > summary {
+  font-size: var(--text-sm);
+}
+
+.url-batch__form {
+  padding-top: var(--space-4);
+}
+
+.url-batch__textarea {
+  min-height: 7.5rem;
+  font-family: var(--font-mono);
+  line-height: 1.6;
+  white-space: pre;
+}
+
+.url-batch__textarea[aria-invalid='true'] {
+  border-color: var(--color-danger);
+}
+
+.url-batch__summary {
+  margin-top: 0;
+}
+
+.url-batch__problems {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.url-batch__problems > .notice {
+  margin-top: 0;
+}
+
+.url-batch__line {
+  font-weight: var(--weight-medium);
+}
+
+.url-batch__input {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.url-batch__result {
+  color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
 
@@ -1139,6 +1190,24 @@
 
 .queue-tape__piece[data-status='cancelled'] .queue-tape__fill {
   background: var(--color-timeline-silent);
+}
+
+.import-progress {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.import-progress__text {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.import-progress .progress {
+  height: 0.25rem;
 }
 
 .queue-controls {
