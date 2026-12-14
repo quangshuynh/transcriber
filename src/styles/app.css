@@ -597,6 +597,123 @@
   font-size: var(--text-sm);
 }
 
+/* ---------- Adding media: files or a link ---------- */
+
+.add-media {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.add-media[data-compact] {
+  gap: var(--space-3);
+}
+
+/* Tabs drawn as a segmented pill; the selected tab takes the inverse fill. */
+.tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: 1.375rem;
+  background: var(--color-control);
+}
+
+.tabs__tab {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) ease,
+    color var(--duration-fast) ease;
+}
+
+.tabs__tab:hover {
+  color: var(--color-text);
+}
+
+.tabs__tab[aria-selected='true'] {
+  background: var(--color-inverse);
+  color: var(--color-on-inverse);
+}
+
+.add-media__panel[hidden] {
+  display: none;
+}
+
+.url-import {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-7) var(--card-padding);
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.url-import[data-compact] {
+  padding: var(--space-5) var(--space-6);
+}
+
+.url-import .field-label {
+  margin-bottom: 0;
+}
+
+.url-import__field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.url-import__input {
+  flex: 1 1 18rem;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.url-import__input[aria-invalid='true'] {
+  border-color: var(--color-danger);
+}
+
+.url-import .notice {
+  margin-top: 0;
+}
+
+.url-import__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.url-import__help {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.url-import__help .field-hint {
+  margin-top: 0;
+}
+
+/* Once files are queued, the explanation moves behind "Which links work?". */
+.url-import[data-compact] .url-import__help > :first-child {
+  display: none;
+}
+
+.url-import__details > summary {
+  font-size: var(--text-sm);
+}
+
 /* ---------- Queue ---------- */
 
 /* The space under the divider is the first row's: the list reset (ul[role='list']) overrides a
@@ -723,6 +840,20 @@
   .dropzone[data-compact] {
     grid-template-columns: minmax(0, 1fr);
     padding: var(--space-4);
+  }
+
+  .tabs {
+    justify-self: stretch;
+  }
+
+  .url-import,
+  .url-import[data-compact] {
+    padding: var(--space-5) var(--space-4);
+  }
+
+  .url-import__field > .button,
+  .url-import__actions > .button {
+    flex: 1 1 auto;
   }
 }
 
@@ -1056,6 +1187,45 @@
 .queue-row__icon[data-status-icon='incomplete'],
 .queue-row__icon[data-status-icon='interrupted'] {
   color: var(--color-warning);
+}
+
+.queue-row__icon[data-status-icon='import-failed'] {
+  color: var(--color-danger);
+}
+
+.queue-row__icon[data-status-icon='import-interrupted'] {
+  color: var(--color-warning);
+}
+
+/* Where an imported file came from: one line, cut short; focusing it shows the whole link. */
+.queue-row__source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+  margin-top: var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-subtle);
+  font-size: var(--text-xs);
+}
+
+.queue-row__source svg {
+  flex: none;
+}
+
+.queue-row__url {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-row__source:focus-visible .queue-row__url,
+.queue-row__source:hover .queue-row__url {
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .queue-row__icon[data-spinning] {
@@ -1569,7 +1739,8 @@ button.editor-row__time:hover {
 
 /* States drawn only with background colors get system colors or outlines instead. */
 @media (forced-colors: active) {
-  .segmented__option input:checked + span {
+  .segmented__option input:checked + span,
+  .tabs__tab[aria-selected='true'] {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;

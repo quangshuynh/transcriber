@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createRemoteSource, type ImportStatus } from '../lib/import/types';
+import { checkMediaUrl } from '../lib/import/url';
 import type { MediaInfo } from '../lib/media/types';
 import { createJobState, type JobStatus } from './job';
 import { INITIAL_QUEUE_STATE, type QueueState } from './queue';
@@ -119,6 +121,43 @@ describe('queue summary', () => {
       checking: 1,
       // Files that cannot be transcribed, or are still being checked, add no length.
       durationSec: 480,
+    });
+  });
+
+  it('counts media from links by its import until it has arrived', () => {
+    const check = checkMediaUrl('https://example.com/a.mp4', {
+      allowPrivateNetwork: false,
+      pageProtocol: 'https:',
+    });
+    if (!check.ok) throw new Error('invalid link');
+    const remote = (id: string, status: JobStatus, importStatus: ImportStatus): QueueItem => {
+      const source = createRemoteSource(check.descriptor, false);
+      return {
+        ...file(id, status, null),
+        file: null,
+        probe: { status: 'pending' },
+        source: { ...source, import: { ...source.import, status: importStatus } },
+      };
+    };
+    const summary = summarizeQueue(
+      [
+        remote('downloading', 'waiting', 'downloading'),
+        remote('queued', 'waiting', 'queued'),
+        remote('failed', 'failed', 'failed'),
+        remote('cancelled', 'cancelled', 'cancelled'),
+        file('local', 'waiting', 60),
+      ],
+      running,
+      0,
+    );
+    expect(summary).toMatchObject({
+      total: 5,
+      importing: 2,
+      checking: 0,
+      remaining: 3,
+      failed: 1,
+      cancelled: 1,
+      durationSec: 60,
     });
   });
 

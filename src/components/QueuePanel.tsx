@@ -3,6 +3,7 @@ import {
   CircleCheck,
   CircleX,
   Clock,
+  CloudDownload,
   Download,
   Eye,
   FileArchive,
@@ -14,6 +15,7 @@ import {
   StepForward,
   TriangleExclamationPoint,
   Unplug,
+  Link as LinkIcon,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -23,6 +25,7 @@ import { exportTranscript } from '../lib/export';
 import { addFilesButton, focusAfterRender, mainLandmark } from '../lib/focus';
 import { formatBytes } from '../lib/format/bytes';
 import { formatDuration, formatTimestamp } from '../lib/format/time';
+import { IMPORT_STATUS_LABELS, type ImportStatus, type RemoteSource } from '../lib/import/types';
 import { computeProgress } from '../lib/jobs/progress';
 import { isActive, jobActions } from '../lib/jobs/state-machine';
 import { channelLabel, codecLabel, sampleRateLabel } from '../lib/media/formats';
@@ -34,7 +37,7 @@ import { retryableGaps } from '../services/transcription-controller';
 import { STATUS_LABELS, type JobStatus } from '../state/job';
 import type { QueueState } from '../state/queue';
 import { jobPercent, recordingSec, summarizeQueue } from '../state/queue-summary';
-import { isItemReady, itemProblems } from '../state/selectors';
+import { isImporting, isItemReady, itemProblems, needsImport } from '../state/selectors';
 import type { Settings } from '../state/settings';
 import { useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
@@ -79,6 +82,65 @@ const STATUS_ICONS: Record<JobStatus, LucideIcon> = {
   cancelled: Ban,
   interrupted: Unplug,
 };
+
+const IMPORT_ICONS: Record<ImportStatus, LucideIcon> = {
+  queued: Clock,
+  connecting: LoaderCircle,
+  downloading: CloudDownload,
+  validating: LoaderCircle,
+  ready: CircleCheck,
+  failed: CircleX,
+  cancelled: Ban,
+  interrupted: Unplug,
+};
+
+/** How a row's state is shown: by its import while media from a link is missing, else its job. */
+interface RowState {
+  label: string;
+  icon: LucideIcon;
+  /** For data-status-icon: the job status, or checking, unreadable, or import-<status>. */
+  key: string;
+  spinning: boolean;
+}
+
+function rowState(item: QueueItem, checking: boolean, unreadable: boolean): RowState {
+  const status = item.job.status;
+  const source = item.source;
+  if (source && (isImporting(item) || needsImport(item))) {
+    const importStatus = source.import.status;
+    // Media released after its transcript was finished: the job's own state is what matters.
+    if (importStatus !== 'ready') {
+      return {
+        label: IMPORT_STATUS_LABELS[importStatus],
+        icon: IMPORT_ICONS[importStatus],
+        key: `import-${importStatus}`,
+        spinning: importStatus === 'connecting' || importStatus === 'validating',
+      };
+    }
+  }
+  if (checking) {
+    return { label: 'Checking file', icon: LoaderCircle, key: 'checking', spinning: true };
+  }
+  if (unreadable) {
+    return { label: 'Cannot be transcribed', icon: CircleX, key: 'unreadable', spinning: false };
+  }
+  return {
+    label: source && status === 'waiting' ? 'Waiting to transcribe' : STATUS_LABELS[status],
+    icon: STATUS_ICONS[status],
+    key: status,
+    spinning: isActive(status) && status !== 'pausing',
+  };
+}
+
+/** How much of a download has arrived, for the row's progress line. */
+function downloadText(source: RemoteSource): string | null {
+  const { status, receivedBytes, totalBytes } = source.import;
+  if (status === 'connecting') return `Connecting to ${source.host}…`;
+  if (status !== 'downloading') return null;
+  return totalBytes !== null && totalBytes > 0
+    ? `${formatBytes(receivedBytes)} of ${formatBytes(totalBytes)}`
+    : `${formatBytes(receivedBytes)} downloaded`;
+}
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -252,7 +314,9 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
         : queue.status === 'running'
           ? active
             ? `Working on file ${position} of ${items.length}: ${sanitizeDisplayName(active.name)}`
-            : 'Waiting for files to be checked.'
+            : summary.importing > 0
+              ? 'Waiting for media from links to download.'
+              : 'Waiting for files to be checked.'
           : summary.remaining > 0
             ? `${plural(summary.remaining, 'file', 'files')} waiting.`
             : null;
@@ -285,6 +349,12 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
           <dt>Remaining</dt>
           <dd className="tabular">{summary.remaining}</dd>
         </div>
+        {summary.importing > 0 ? (
+          <div>
+            <dt>Importing</dt>
+            <dd className="tabular">{summary.importing}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>Failed</dt>
           <dd className="tabular">{summary.failed}</dd>
@@ -424,13 +494,19 @@ const QueueRow = memo(function QueueRow({
     activeMs: job.progress.activeMs - job.progress.runStartActiveMs,
     windowsDone: job.progress.windowsDone,
   });
-  const needsFile = item.file === null && ['waiting', 'paused', 'interrupted'].includes(status);
-  const Icon = checking ? LoaderCircle : unreadable ? CircleX : STATUS_ICONS[status];
-  const label = checking
-    ? 'Checking file'
-    : unreadable
-      ? 'Cannot be transcribed'
-      : STATUS_LABELS[status];
+  const source = item.source;
+  const importing = isImporting(item);
+  // Media from a link is imported again rather than selected.
+  const needsFile =
+    !source && item.file === null && ['waiting', 'paused', 'interrupted'].includes(status);
+  const state = rowState(item, checking, unreadable);
+  const Icon = state.icon;
+  const label = state.label;
+  const importError = source && needsImport(item) ? source.import.error : null;
+  const download = source && importing ? downloadText(source) : null;
+  const sizeBytes = item.file
+    ? item.size
+    : (source?.import.totalBytes ?? source?.metadata?.totalBytes ?? null);
   const processedSec =
     status === 'completed' && totalSec !== null ? totalSec : job.progress.processedSec;
 
@@ -441,13 +517,14 @@ const QueueRow = memo(function QueueRow({
       data-item-id={item.id}
       data-selected={selected || undefined}
       data-status={status}
+      data-import-status={source?.import.status}
       aria-current={selected ? 'true' : undefined}
-      aria-busy={checking || isActive(status)}
+      aria-busy={checking || importing || isActive(status)}
     >
       <Icon
         className="queue-row__icon"
-        data-status-icon={checking ? 'checking' : unreadable ? 'unreadable' : status}
-        data-spinning={checking || (isActive(status) && status !== 'pausing') || undefined}
+        data-status-icon={state.key}
+        data-spinning={state.spinning || undefined}
         size={20}
         aria-hidden="true"
       />
@@ -461,10 +538,20 @@ const QueueRow = memo(function QueueRow({
             {percent !== null && showProgress ? <span className="tabular">{percent}%</span> : null}
           </p>
         </div>
+        {source ? (
+          // Long links are cut short on screen; focusing the link shows all of it.
+          <p className="queue-row__source" tabIndex={0} title={source.displayUrl}>
+            <LinkIcon size={12} aria-hidden="true" />
+            <span className="visually-hidden">Imported from </span>
+            <span className="queue-row__url" dir="ltr">
+              {source.displayUrl}
+            </span>
+          </p>
+        ) : null}
         <dl className="queue-row__facts">
           <div>
             <dt>Size</dt>
-            <dd className="tabular">{formatBytes(item.size)}</dd>
+            <dd className="tabular">{sizeBytes === null ? 'Unknown' : formatBytes(sizeBytes)}</dd>
           </div>
           {info ? (
             <>
@@ -490,6 +577,22 @@ const QueueRow = memo(function QueueRow({
             </>
           ) : null}
         </dl>
+        {source && download ? (
+          <div className="queue-row__progress">
+            <ProgressBar
+              value={
+                source.import.status === 'downloading' &&
+                source.import.totalBytes !== null &&
+                source.import.totalBytes > 0
+                  ? source.import.receivedBytes / source.import.totalBytes
+                  : null
+              }
+              label={`Download of ${name}`}
+              valueText={download}
+            />
+            <p className="queue-row__timing tabular">{download}</p>
+          </div>
+        ) : null}
         {showProgress && totalSec !== null ? (
           <div className="queue-row__progress">
             <ProgressBar
@@ -528,7 +631,16 @@ const QueueRow = memo(function QueueRow({
         {problems.map((problem) => (
           <ProblemMessage key={problem.code} problem={problem} />
         ))}
-        {job.error && !isActive(status) ? (
+        {importError ? (
+          <div className="notice notice--error" data-import-error={importError.code}>
+            <CircleX size={16} aria-hidden="true" />
+            <div>
+              <p>{importError.message}</p>
+              {importError.hint ? <p className="notice__hint">{importError.hint}</p> : null}
+            </div>
+          </div>
+        ) : null}
+        {job.error && !isActive(status) && job.error !== importError?.message ? (
           <p className="notice notice--error">
             <CircleX size={16} aria-hidden="true" />
             <span>{job.error}</span>

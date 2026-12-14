@@ -1,7 +1,7 @@
 import { selectedTrack } from '../lib/media/validation';
 import { ACTIVE_STATUSES, type JobState } from './job';
 import { queueElapsedMs, type QueueState } from './queue';
-import { isItemReady } from './selectors';
+import { isImporting, isItemReady } from './selectors';
 import type { QueueItem } from './types';
 
 /** Work measured in this run before the queue estimates the time left (see lib/jobs/progress). */
@@ -26,6 +26,8 @@ export interface QueueSummary {
   unreadable: number;
   /** Files still being inspected. */
   checking: number;
+  /** Media from links still being downloaded or checked. */
+  importing: number;
   /** Total length of the recordings that can be transcribed (when known). */
   durationSec: number;
   /** How much of that length is done, counting each file by its length. */
@@ -77,6 +79,7 @@ export function summarizeQueue(
     cancelled: 0,
     unreadable: 0,
     checking: 0,
+    importing: 0,
     durationSec: 0,
     doneSec: 0,
     fraction: null,
@@ -89,8 +92,14 @@ export function summarizeQueue(
   for (const item of items) {
     const job = item.job;
     if (item.probe.status === 'pending') {
-      summary.checking += 1;
-      summary.remaining += 1;
+      // Media from a link that never arrived: the import failed or was cancelled.
+      if (job.status === 'failed') summary.failed += 1;
+      else if (job.status === 'cancelled') summary.cancelled += 1;
+      else {
+        if (isImporting(item)) summary.importing += 1;
+        else summary.checking += 1;
+        summary.remaining += 1;
+      }
       continue;
     }
     if (!isItemReady(item)) {

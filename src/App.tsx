@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TriangleExclamationPoint } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { AddMedia, type AddMode } from './components/AddMedia';
 import { Announcer } from './components/Announcer';
 import { ConfirmDialog, type Confirmation } from './components/ConfirmDialog';
 import { Dialog } from './components/Dialog';
@@ -20,6 +21,7 @@ import { QueuePanel, type QueueActions } from './components/QueuePanel';
 import { SettingsDialog } from './components/SettingsDialog';
 import { TranscriptionOptions } from './components/TranscriptionOptions';
 import { TranscriptEditor } from './components/TranscriptEditor';
+import { UrlImport } from './components/UrlImport';
 import { useModelCacheStatus } from './hooks/useModelCache';
 import { useProbeQueue } from './hooks/useProbeQueue';
 import { useTheme } from './hooks/useTheme';
@@ -38,7 +40,7 @@ import { classifyInferenceError } from './lib/gpu/errors';
 import type { ModelId } from './lib/models/registry';
 import { effectiveDevice, effectiveModelId, getEngineManager } from './services/engine';
 import { ACTIVE_STATUSES } from './state/job';
-import { isItemReady } from './state/selectors';
+import { isImporting, isItemReady, needsImport } from './state/selectors';
 import { useAppStore } from './state/store';
 import { importManager } from './services/import-manager';
 import { transcriptionController } from './services/transcription-controller';
@@ -79,6 +81,7 @@ export function App() {
   const { preference, setPreference } = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [addMode, setAddMode] = useState<AddMode>('files');
 
   const items = useAppStore((state) => state.items);
   const addFiles = useAppStore((state) => state.addFiles);
@@ -139,14 +142,24 @@ export function App() {
   // Every way of restarting work first makes sure the original file is available and verified
   // (jobs recovered or reopened from history have none until it is selected again).
   const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'retry') => {
+    // Media from a link is downloaded again instead (continuing where the download stopped).
+    if (needsImport(item)) {
+      if (!importManager.retry(item.id)) {
+        announce('This link can no longer be used. Remove it and import the media again.');
+      }
+      return;
+    }
     if (!(await ensureFile(item))) return;
     if (mode === 'resume') transcriptionController.resumeJob(item.id);
     else transcriptionController.retryJob(item.id);
   }, []);
   const busy =
     queueStatus !== 'idle' || items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
+  // Media still downloading from a link counts: the queue waits for it.
   const startable = items.filter(
-    (item) => item.job.status === 'waiting' && item.file !== null && isItemReady(item),
+    (item) =>
+      item.job.status === 'waiting' &&
+      ((item.file !== null && isItemReady(item)) || isImporting(item)),
   );
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const shownItem =
@@ -391,23 +404,40 @@ export function App() {
           }}
         />
 
-        <DropZone
-          onFiles={handleFiles}
+        <AddMedia
+          mode={addMode}
+          onModeChange={setAddMode}
           dragging={dragging}
           compact={items.length > 0}
-          {...(settings.rememberFileAccess && settings.persistHistory && supportsFileHandles()
-            ? {
-                onChooseFiles: () => {
-                  void pickFilesWithHandles().then((picked) => {
-                    if (!picked) return;
-                    handleFiles(
-                      picked.map((entry) => entry.file),
-                      new Map(picked.map((entry) => [entry.file, entry.handle])),
-                    );
-                  });
-                },
+          files={
+            <DropZone
+              onFiles={handleFiles}
+              dragging={dragging}
+              compact={items.length > 0}
+              {...(settings.rememberFileAccess && settings.persistHistory && supportsFileHandles()
+                ? {
+                    onChooseFiles: () => {
+                      void pickFilesWithHandles().then((picked) => {
+                        if (!picked) return;
+                        handleFiles(
+                          picked.map((entry) => entry.file),
+                          new Map(picked.map((entry) => [entry.file, entry.handle])),
+                        );
+                      });
+                    },
+                  }
+                : {})}
+            />
+          }
+          url={
+            <UrlImport
+              onImport={(descriptors, autoTranscribe) =>
+                importManager.importUrls(descriptors, autoTranscribe)
               }
-            : {})}
+              allowPrivateNetwork={settings.allowLocalNetworkImports}
+              compact={items.length > 0}
+            />
+          }
         />
 
         {persistenceError ? (
@@ -459,7 +489,9 @@ export function App() {
               {startable.length > 1 ? `Transcribe ${startable.length} files` : 'Transcribe'}
             </button>
             {items.length === 0 ? (
-              <p className="field-hint">Add a video or audio file to start.</p>
+              <p className="field-hint">
+                Add a video or audio file, or import one from a link, to start.
+              </p>
             ) : queueStatus !== 'idle' ? (
               <p className="field-hint">Files you add now are transcribed after the others.</p>
             ) : startable.length === 0 && !busy ? (
