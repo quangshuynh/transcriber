@@ -159,10 +159,10 @@ either peak reaches a tenth of the file's size.
 
 | Recording | File size | Import time | Page, peak (growth)     | Import worker, peak | Samples |
 | --------- | --------- | ----------- | ----------------------- | ------------------- | ------- |
-| 1 hour    | 115.2 MB  | 3.0 s       | 7.7–7.9 MB (1.6–1.8 MB) | 1.0–1.2 MB          | 25      |
+| 1 hour    | 115.2 MB  | 3.0 s       | 7.7–7.9 MB (1.6–1.8 MB) | 0.5–1.3 MB          | 25      |
 | 4 hours   | 460.8 MB  | 11.7 s      | 7.9 MB (1.8 MB)         | 1.3 MB              | 95      |
 
-The one-hour row covers three runs, the four-hour row one (`E2E_IMPORT_SECONDS=14400`). Four times
+The one-hour row covers five runs, the four-hour row one (`E2E_IMPORT_SECONDS=14400`). Four times
 as much data needed about the same memory: each chunk is written to the private file system before
 the next one is read.
 

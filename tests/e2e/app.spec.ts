@@ -30,9 +30,11 @@ test.describe('production build', () => {
       .getAttribute('content');
     expect(policy).toContain("default-src 'self'");
     expect(policy).toContain("script-src 'self' 'wasm-unsafe-eval'");
-    // Model files and URL imports need https hosts; plain http is allowed only to this device.
-    expect(policy).toContain("connect-src 'self' https: http://localhost:* http://127.0.0.1:*");
-    expect(policy).not.toMatch(/connect-src[^;]* http:(\s|;|$)/);
+    // The page contacts only the site and the model host. Imports from links are downloaded in a
+    // worker, which this meta-tag policy does not cover, so they need no exception here.
+    expect(policy).toContain("connect-src 'self' https://huggingface.co");
+    expect(policy).not.toMatch(/connect-src[^;]*\shttps?:(\s|;|$)/);
+    expect(policy).not.toMatch(/connect-src[^;]*(localhost|127\.0\.0\.1)/);
     expect(policy).toContain("object-src 'none'");
     // The third-party notices ship with the site and the footer links to them.
     const notices = await request.get('third-party-notices.txt');
