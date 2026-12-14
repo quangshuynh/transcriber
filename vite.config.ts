@@ -29,18 +29,19 @@ function thirdPartyNotices(): Plugin {
 
 /**
  * Content Security Policy for the production page. Scripts and workers may only come from the
- * site itself (WebAssembly compilation is allowed for the speech runtime), and media and images
- * may only be local. The page may contact the site, the Hugging Face Hub for model files, and,
- * for URL imports, any secure (https) host the user asks to import from, plus this device over
- * plain http (a local media server). Imports never send credentials, and the app refuses
- * local-network addresses unless the user allows them. Development keeps Vite's own inline
+ * site itself (WebAssembly compilation is allowed for the speech runtime), the page may only
+ * contact the site and the Hugging Face Hub (model files are served from huggingface.co and its
+ * hf.co CDN), and media and images may only be local. Imports from links are downloaded in a
+ * dedicated worker, which this meta-tag policy does not cover (a worker's policy comes from its
+ * own response headers), so the page itself never contacts the hosts of imported media; what
+ * limits those downloads is the app's own link checks. Development keeps Vite's own inline
  * scripts working, so the policy is added to the built page only.
  */
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
-  "connect-src 'self' https: http://localhost:* http://127.0.0.1:*",
+  "connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co",
   "img-src 'self' data: blob:",
   "media-src 'self' blob:",
   // React sets element styles (for example progress widths) as attributes.
