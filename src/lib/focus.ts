@@ -53,9 +53,11 @@ export function primaryAction(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-primary-action]:not([disabled])');
 }
 
-/** The button that opens the file picker. */
+/** Where media is added: the button that opens the file picker, or the link field. */
 export function addFilesButton(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('[data-add-files]:not([disabled])');
+  const candidates = document.querySelectorAll<HTMLElement>('[data-add-files]:not([disabled])');
+  // The one in the tab that is shown (the other tab's panel is hidden).
+  return [...candidates].find((element) => !element.closest('[hidden]')) ?? null;
 }
 
 /** The main landmark, which accepts focus (tabindex="-1") as a last resort. */

@@ -1,5 +1,5 @@
 import type { TranscriptSegment } from '../transcript/types';
-import type { Db, JobRecord, SegmentRecord } from './db';
+import type { Db, ImportRecord, JobRecord, SegmentRecord } from './db';
 
 /** Fields of a job record that change at every checkpoint. */
 export type Checkpoint = Pick<
@@ -155,11 +155,24 @@ export async function resetJob(db: Db, jobId: string): Promise<void> {
 }
 
 export async function clearHistory(db: Db): Promise<void> {
-  const tx = db.transaction(['jobs', 'segments', 'documents'], 'readwrite');
+  const tx = db.transaction(['jobs', 'segments', 'documents', 'imports'], 'readwrite');
   await tx.objectStore('segments').clear();
   await tx.objectStore('documents').clear();
   await tx.objectStore('jobs').clear();
+  await tx.objectStore('imports').clear();
   await tx.done;
+}
+
+export async function loadImports(db: Db): Promise<ImportRecord[]> {
+  return db.getAll('imports');
+}
+
+export async function saveImport(db: Db, record: ImportRecord): Promise<void> {
+  await db.put('imports', record);
+}
+
+export async function deleteImport(db: Db, itemId: string): Promise<void> {
+  await db.delete('imports', itemId);
 }
 
 export async function saveEdits(

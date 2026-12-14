@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { TriangleExclamationPoint } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { AddMedia, type AddMode } from './components/AddMedia';
 import { Announcer } from './components/Announcer';
 import { ConfirmDialog, type Confirmation } from './components/ConfirmDialog';
 import { Dialog } from './components/Dialog';
@@ -17,9 +18,11 @@ import { ModelStatus } from './components/ModelStatus';
 import { PrivacyDetails, PrivacyNote } from './components/PrivacyNote';
 import { ProcessingSettings } from './components/ProcessingSettings';
 import { QueuePanel, type QueueActions } from './components/QueuePanel';
+import { ImportSettings } from './components/ImportSettings';
 import { SettingsDialog } from './components/SettingsDialog';
 import { TranscriptionOptions } from './components/TranscriptionOptions';
 import { TranscriptEditor } from './components/TranscriptEditor';
+import { UrlImport } from './components/UrlImport';
 import { useModelCacheStatus } from './hooks/useModelCache';
 import { useProbeQueue } from './hooks/useProbeQueue';
 import { useTheme } from './hooks/useTheme';
@@ -38,8 +41,9 @@ import { classifyInferenceError } from './lib/gpu/errors';
 import type { ModelId } from './lib/models/registry';
 import { effectiveDevice, effectiveModelId, getEngineManager } from './services/engine';
 import { ACTIVE_STATUSES } from './state/job';
-import { isItemReady } from './state/selectors';
+import { awaitingMedia, isImporting, isItemReady, needsImport } from './state/selectors';
 import { useAppStore } from './state/store';
+import { importManager } from './services/import-manager';
 import { transcriptionController } from './services/transcription-controller';
 import { claimJob, syncJobClaims } from './services/job-locks';
 import { persistence, recordToItem } from './services/persistence';
@@ -74,10 +78,18 @@ function describeAdded(added: number, duplicates: number, reattached = 0, mismat
   return parts.join(' ');
 }
 
+/** A control in a queue row, found by its data attribute. */
+function rowControl(itemId: string, selector: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(
+    `[data-testid="queue-row"][data-item-id="${itemId}"] ${selector}:not([disabled])`,
+  );
+}
+
 export function App() {
   const { preference, setPreference } = useTheme();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [addMode, setAddMode] = useState<AddMode>('files');
 
   const items = useAppStore((state) => state.items);
   const addFiles = useAppStore((state) => state.addFiles);
@@ -99,6 +111,7 @@ export function App() {
   // The queue starts each waiting file as soon as it can while it runs (files added or
   // inspected later included), for as long as this page is open.
   useEffect(() => transcriptionController.connect(), []);
+  useEffect(() => importManager.connect(), []);
 
   // The jobs in this tab's list belong to it, so other tabs leave them alone (see job-locks).
   const itemIds = items.map((item) => item.id).join('\n');
@@ -113,17 +126,33 @@ export function App() {
     let disconnect: (() => void) | null = null;
     void persistence.restoreQueue().then((restored) => {
       if (!active) return;
+      if (restored.length > 0) restoreItems(restored);
+      // Media imported from links: attached again where it is still stored, cleaned up where
+      // nothing needs it.
+      void importManager.recover();
       if (restored.length > 0) {
-        restoreItems(restored);
         const unfinished = restored.filter(
           (item) => item.job.status === 'interrupted' || item.job.status === 'paused',
         ).length;
+        // Downloads from links do not continue on their own after a reload.
+        const stopped = restored.filter(
+          (item) => item.source?.import.status === 'interrupted',
+        ).length;
         announce(
-          unfinished === 0
-            ? 'Your queue was restored.'
-            : unfinished === 1
-              ? 'Your queue was restored, with 1 unfinished transcription.'
-              : `Your queue was restored, with ${unfinished} unfinished transcriptions.`,
+          [
+            unfinished === 0
+              ? 'Your queue was restored.'
+              : unfinished === 1
+                ? 'Your queue was restored, with 1 unfinished transcription.'
+                : `Your queue was restored, with ${unfinished} unfinished transcriptions.`,
+            stopped === 0
+              ? ''
+              : stopped === 1
+                ? '1 download from a link stopped when the page closed; resume it from the queue.'
+                : `${stopped} downloads from links stopped when the page closed; resume them from the queue.`,
+          ]
+            .filter(Boolean)
+            .join(' '),
         );
       }
       disconnect = persistence.connectQueue();
@@ -137,19 +166,30 @@ export function App() {
   // Every way of restarting work first makes sure the original file is available and verified
   // (jobs recovered or reopened from history have none until it is selected again).
   const resumeItem = useCallback(async (item: QueueItem, mode: 'resume' | 'retry') => {
+    // Media from a link is downloaded again instead (continuing where the download stopped).
+    if (needsImport(item)) {
+      if (!importManager.retry(item.id)) {
+        announce('This link is not saved in the browser. Paste the link again to import it.');
+      }
+      return;
+    }
     if (!(await ensureFile(item))) return;
     if (mode === 'resume') transcriptionController.resumeJob(item.id);
     else transcriptionController.retryJob(item.id);
   }, []);
   const busy =
     queueStatus !== 'idle' || items.some((item) => ACTIVE_STATUSES.includes(item.job.status));
+  // Media still downloading from a link counts: the queue waits for it.
   const startable = items.filter(
-    (item) => item.job.status === 'waiting' && item.file !== null && isItemReady(item),
+    (item) =>
+      item.job.status === 'waiting' &&
+      ((item.file !== null && isItemReady(item)) || isImporting(item)),
   );
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  // A link whose media never arrived has no transcript to show; its queue row explains it.
   const shownItem =
-    items.find((item) => item.id === selectedItemId) ??
-    items.find((item) => item.job.status !== 'waiting') ??
+    items.find((item) => item.id === selectedItemId && !awaitingMedia(item)) ??
+    items.find((item) => item.job.status !== 'waiting' && !awaitingMedia(item)) ??
     null;
   const filesRemaining = items.filter(
     (item) => item.job.status === 'waiting' || ACTIVE_STATUSES.includes(item.job.status),
@@ -299,6 +339,49 @@ export function App() {
         remove();
       },
       onSelectTrack: (id, trackId) => useAppStore.getState().selectTrack(id, trackId),
+      onCancelImport: (id) => {
+        const item = find(id);
+        importManager.cancel(id);
+        if (item) announce(`Import of ${sanitizeDisplayName(item.name)} cancelled.`);
+        // The Cancel button is replaced by Retry in the same row.
+        focusAfterRender(
+          () => rowControl(id, '[data-retry-import]'),
+          () => rowControl(id, '[data-remove]'),
+          mainLandmark,
+        );
+      },
+      onRetryImport: (id) => {
+        const item = find(id);
+        if (!importManager.retry(id)) {
+          announce('This link is not saved in the browser. Paste the link again to import it.');
+          return;
+        }
+        if (item) announce(`Importing ${sanitizeDisplayName(item.name)} again.`);
+        focusAfterRender(
+          () => rowControl(id, '[data-cancel-import]'),
+          () => rowControl(id, '[data-remove]'),
+          mainLandmark,
+        );
+      },
+      onReplaceLink: async (id, descriptor) => {
+        const replaced = await importManager.replaceUrl(id, descriptor);
+        if (replaced) {
+          focusAfterRender(
+            () => rowControl(id, '[data-cancel-import]'),
+            () => rowControl(id, '[data-remove]'),
+            mainLandmark,
+          );
+        }
+        return replaced;
+      },
+      onCancelImports: () => {
+        const count = importManager.cancelAll();
+        announce(count === 1 ? '1 import cancelled.' : `${count} imports cancelled.`);
+      },
+      onRetryImports: () => {
+        const count = importManager.retryAll();
+        announce(count === 1 ? 'Importing 1 link again.' : `Importing ${count} links again.`);
+      },
     };
   }, [resumeItem]);
 
@@ -389,23 +472,40 @@ export function App() {
           }}
         />
 
-        <DropZone
-          onFiles={handleFiles}
+        <AddMedia
+          mode={addMode}
+          onModeChange={setAddMode}
           dragging={dragging}
           compact={items.length > 0}
-          {...(settings.rememberFileAccess && settings.persistHistory && supportsFileHandles()
-            ? {
-                onChooseFiles: () => {
-                  void pickFilesWithHandles().then((picked) => {
-                    if (!picked) return;
-                    handleFiles(
-                      picked.map((entry) => entry.file),
-                      new Map(picked.map((entry) => [entry.file, entry.handle])),
-                    );
-                  });
-                },
+          files={
+            <DropZone
+              onFiles={handleFiles}
+              dragging={dragging}
+              compact={items.length > 0}
+              {...(settings.rememberFileAccess && settings.persistHistory && supportsFileHandles()
+                ? {
+                    onChooseFiles: () => {
+                      void pickFilesWithHandles().then((picked) => {
+                        if (!picked) return;
+                        handleFiles(
+                          picked.map((entry) => entry.file),
+                          new Map(picked.map((entry) => [entry.file, entry.handle])),
+                        );
+                      });
+                    },
+                  }
+                : {})}
+            />
+          }
+          url={
+            <UrlImport
+              onImport={(descriptors, autoTranscribe) =>
+                importManager.importUrls(descriptors, autoTranscribe)
               }
-            : {})}
+              allowPrivateNetwork={settings.allowLocalNetworkImports}
+              compact={items.length > 0}
+            />
+          }
         />
 
         {persistenceError ? (
@@ -457,7 +557,9 @@ export function App() {
               {startable.length > 1 ? `Transcribe ${startable.length} files` : 'Transcribe'}
             </button>
             {items.length === 0 ? (
-              <p className="field-hint">Add a video or audio file to start.</p>
+              <p className="field-hint">
+                Add a video or audio file, or import one from a link, to start.
+              </p>
             ) : queueStatus !== 'idle' ? (
               <p className="field-hint">Files you add now are transcribed after the others.</p>
             ) : startable.length === 0 && !busy ? (
@@ -570,6 +672,11 @@ export function App() {
           locked={busy}
           onDownload={loadModel}
           refreshKey={engine.status}
+        />
+        <ImportSettings
+          concurrency={settings.importConcurrency}
+          allowLocalNetwork={settings.allowLocalNetworkImports}
+          onChange={updateSettings}
         />
         <HistorySettings
           persistHistory={settings.persistHistory}

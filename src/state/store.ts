@@ -11,6 +11,8 @@ import {
   type EditOperation,
 } from '../lib/editor/edits';
 import type { Capabilities } from '../lib/gpu/capabilities';
+import { mediaFileName } from '../lib/import/filename';
+import { createRemoteSource, type MediaSourceDescriptor } from '../lib/import/types';
 import type { ProbeResult } from '../lib/media/types';
 import { createId } from '../lib/util/id';
 import type { EngineState } from '../services/engine-manager';
@@ -23,6 +25,19 @@ import type { QueueItem } from './types';
 export interface AddFilesSummary {
   added: QueueItem[];
   duplicates: File[];
+}
+
+/** A link to add to the queue. */
+export interface RemoteEntry {
+  descriptor: MediaSourceDescriptor;
+  /** Start transcribing once its media is ready. */
+  autoTranscribe: boolean;
+}
+
+export interface AddRemoteSummary {
+  added: QueueItem[];
+  /** Links already in the queue. */
+  duplicates: MediaSourceDescriptor[];
 }
 
 export interface AppState {
@@ -54,6 +69,10 @@ export interface AppState {
   undoEdit: (id: string) => void;
   redoEdit: (id: string) => void;
   addFiles: (files: readonly File[]) => AddFilesSummary;
+  /** Adds links to import, in order, skipping links already in the queue. */
+  addRemoteItems: (entries: readonly RemoteEntry[]) => AddRemoteSummary;
+  /** Replaces one item; the import manager uses it to record an import's progress. */
+  updateItem: (id: string, update: (item: QueueItem) => QueueItem) => void;
   removeItem: (id: string) => void;
   moveItem: (id: string, direction: -1 | 1) => void;
   clearQueue: () => void;
@@ -75,6 +94,44 @@ export function createQueueItem(file: File): QueueItem {
     selectedTrackId: null,
     job: createJobState(),
   };
+}
+
+/**
+ * A queue item for media from a link. It has no file until the download is stored; it is named
+ * after the link until the server's answer gives a better name.
+ */
+export function createRemoteItem(
+  descriptor: MediaSourceDescriptor,
+  autoTranscribe: boolean,
+): QueueItem {
+  const now = Date.now();
+  const hint =
+    descriptor.classification.kind === 'direct' ? descriptor.classification.mediaHint : null;
+  return {
+    id: createId('item'),
+    file: null,
+    name: mediaFileName({
+      disposition: null,
+      finalUrl: null,
+      url: descriptor.url,
+      host: descriptor.host,
+      container: null,
+    }),
+    size: 0,
+    lastModified: now,
+    mimeType: '',
+    kind: hint ?? 'unknown',
+    addedAt: now,
+    probe: { status: 'pending' },
+    selectedTrackId: null,
+    job: createJobState(),
+    source: createRemoteSource(descriptor, autoTranscribe),
+  };
+}
+
+/** The link an item was imported from, for spotting the same link added twice. */
+function sourceKey(item: QueueItem): string | null {
+  return item.source ? (item.source.url ?? item.source.displayUrl) : null;
 }
 
 const storage = typeof localStorage === 'undefined' ? undefined : localStorage;
@@ -173,6 +230,28 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (result.added.length > 0) set({ items: result.queue });
     return { added: result.added, duplicates: result.duplicates };
   },
+
+  addRemoteItems: (entries) => {
+    const known = new Set(
+      get()
+        .items.map(sourceKey)
+        .filter((key) => key !== null),
+    );
+    const added: QueueItem[] = [];
+    const duplicates: MediaSourceDescriptor[] = [];
+    for (const entry of entries) {
+      if (known.has(entry.descriptor.url)) {
+        duplicates.push(entry.descriptor);
+        continue;
+      }
+      known.add(entry.descriptor.url);
+      added.push(createRemoteItem(entry.descriptor, entry.autoTranscribe));
+    }
+    if (added.length > 0) set((state) => ({ items: [...state.items, ...added] }));
+    return { added, duplicates };
+  },
+
+  updateItem: (id, update) => set((state) => ({ items: updateInQueue(state.items, id, update) })),
 
   removeItem: (id) =>
     set((state) => ({

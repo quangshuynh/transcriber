@@ -15,6 +15,20 @@ export function unescapeMarkdown(text: string): string {
   return text.replace(ESCAPED, '$1');
 }
 
+/** An autolink, <https://...>: its contents are shown as they are, without escapes. */
+const AUTOLINK = /<(https?:\/\/[^\s<>]+)>/g;
+
+/** Inline text of the metadata list, where a source link may be written as an autolink. */
+function inlineText(text: string): string {
+  let out = '';
+  let last = 0;
+  for (const match of text.matchAll(AUTOLINK)) {
+    out += unescapeMarkdown(text.slice(last, match.index)) + match[1];
+    last = match.index + match[0].length;
+  }
+  return out + unescapeMarkdown(text.slice(last));
+}
+
 export function parseMarkdownPreview(markdown: string): PreviewBlock[] {
   const blocks: PreviewBlock[] = [];
   for (const chunk of markdown.replace(/\r\n?/g, '\n').split(/\n{2,}/)) {
@@ -32,7 +46,7 @@ export function parseMarkdownPreview(markdown: string): PreviewBlock[] {
       continue;
     }
     if (lines.every((line) => line.startsWith('- '))) {
-      blocks.push({ kind: 'list', items: lines.map((line) => unescapeMarkdown(line.slice(2))) });
+      blocks.push({ kind: 'list', items: lines.map((line) => inlineText(line.slice(2))) });
       continue;
     }
     // A whole paragraph wrapped in single asterisks (the "not transcribed" notes).

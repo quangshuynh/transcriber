@@ -3,26 +3,39 @@ import {
   CircleCheck,
   CircleX,
   Clock,
+  CloudDownload,
   Download,
   Eye,
   FileArchive,
   LoaderCircle,
   Pause,
+  PenLine,
   Play,
   RotateCcw,
   Square,
   StepForward,
   TriangleExclamationPoint,
   Unplug,
+  Link as LinkIcon,
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { announce } from '../lib/announcer';
 import { exportTranscript } from '../lib/export';
-import { addFilesButton, focusAfterRender, mainLandmark } from '../lib/focus';
+import { addFilesButton, focusAfterRender, focusLost, mainLandmark } from '../lib/focus';
 import { formatBytes } from '../lib/format/bytes';
 import { formatDuration, formatTimestamp } from '../lib/format/time';
+import { pageRules } from '../lib/import/page-rules';
+import { MEMORY_IMPORT_LIMIT } from '../lib/import/storage';
+import {
+  IMPORT_STATUS_LABELS,
+  canResumeDownload,
+  type ImportStatus,
+  type MediaSourceDescriptor,
+  type RemoteSource,
+} from '../lib/import/types';
+import { checkMediaUrl } from '../lib/import/url';
 import { computeProgress } from '../lib/jobs/progress';
 import { isActive, jobActions } from '../lib/jobs/state-machine';
 import { channelLabel, codecLabel, sampleRateLabel } from '../lib/media/formats';
@@ -33,8 +46,21 @@ import { exportOptionsFrom, itemDocument, saveExport, saveZip } from '../service
 import { retryableGaps } from '../services/transcription-controller';
 import { STATUS_LABELS, type JobStatus } from '../state/job';
 import type { QueueState } from '../state/queue';
-import { jobPercent, recordingSec, summarizeQueue } from '../state/queue-summary';
-import { isItemReady, itemProblems } from '../state/selectors';
+import {
+  jobPercent,
+  recordingSec,
+  summarizeImports,
+  summarizeQueue,
+  type ImportSummary,
+} from '../state/queue-summary';
+import {
+  awaitingMedia,
+  canRetryImport,
+  isImporting,
+  isItemReady,
+  itemProblems,
+  needsImport,
+} from '../state/selectors';
 import type { Settings } from '../state/settings';
 import { useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
@@ -56,6 +82,16 @@ export interface QueueActions {
   onSelectFile: (id: string) => void;
   onRemove: (id: string) => void;
   onSelectTrack: (id: string, trackId: number) => void;
+  /** Stops a link's download; the item stays in the list, cancelled. */
+  onCancelImport: (id: string) => void;
+  /** Downloads a link's media again, continuing a download that stopped part-way. */
+  onRetryImport: (id: string) => void;
+  /** Gives an item a new link and imports from it; resolves false when it cannot be used. */
+  onReplaceLink: (id: string, descriptor: MediaSourceDescriptor) => Promise<boolean>;
+  /** Stops every download from a link. */
+  onCancelImports: () => void;
+  /** Downloads again every link whose import failed or was interrupted. */
+  onRetryImports: () => void;
 }
 
 interface QueuePanelProps {
@@ -79,6 +115,65 @@ const STATUS_ICONS: Record<JobStatus, LucideIcon> = {
   cancelled: Ban,
   interrupted: Unplug,
 };
+
+const IMPORT_ICONS: Record<ImportStatus, LucideIcon> = {
+  queued: Clock,
+  connecting: LoaderCircle,
+  downloading: CloudDownload,
+  validating: LoaderCircle,
+  ready: CircleCheck,
+  failed: CircleX,
+  cancelled: Ban,
+  interrupted: Unplug,
+};
+
+/** How a row's state is shown: by its import while media from a link is missing, else its job. */
+interface RowState {
+  label: string;
+  icon: LucideIcon;
+  /** For data-status-icon: the job status, or checking, unreadable, or import-<status>. */
+  key: string;
+  spinning: boolean;
+}
+
+function rowState(item: QueueItem, checking: boolean, unreadable: boolean): RowState {
+  const status = item.job.status;
+  const source = item.source;
+  if (source && (isImporting(item) || needsImport(item))) {
+    const importStatus = source.import.status;
+    // Media released after its transcript was finished: the job's own state is what matters.
+    if (importStatus !== 'ready') {
+      return {
+        label: IMPORT_STATUS_LABELS[importStatus],
+        icon: IMPORT_ICONS[importStatus],
+        key: `import-${importStatus}`,
+        spinning: importStatus === 'connecting' || importStatus === 'validating',
+      };
+    }
+  }
+  if (checking) {
+    return { label: 'Checking file', icon: LoaderCircle, key: 'checking', spinning: true };
+  }
+  if (unreadable) {
+    return { label: 'Cannot be transcribed', icon: CircleX, key: 'unreadable', spinning: false };
+  }
+  return {
+    label: source && status === 'waiting' ? 'Waiting to transcribe' : STATUS_LABELS[status],
+    icon: STATUS_ICONS[status],
+    key: status,
+    spinning: isActive(status) && status !== 'pausing',
+  };
+}
+
+/** How much of a download has arrived, for the row's progress line. */
+function downloadText(source: RemoteSource): string | null {
+  const { status, receivedBytes, totalBytes } = source.import;
+  if (status === 'connecting') return `Connecting to ${source.host}…`;
+  if (status !== 'downloading') return null;
+  return totalBytes !== null && totalBytes > 0
+    ? `${formatBytes(receivedBytes)} of ${formatBytes(totalBytes)}`
+    : `${formatBytes(receivedBytes)} downloaded`;
+}
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
@@ -183,7 +278,7 @@ export function QueuePanel({ items, queue, selectedItemId, actions }: QueuePanel
         </div>
       </div>
 
-      <QueueSummary items={items} queue={queue} />
+      <QueueSummary items={items} queue={queue} actions={actions} />
 
       {queue.status !== 'idle' ? (
         <div className="queue-controls" role="group" aria-label="Queue controls">
@@ -237,7 +332,15 @@ export function QueuePanel({ items, queue, selectedItemId, actions }: QueuePanel
   );
 }
 
-function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState }) {
+function QueueSummary({
+  items,
+  queue,
+  actions,
+}: {
+  items: QueueItem[];
+  queue: QueueState;
+  actions: QueueActions;
+}) {
   const running = queue.status === 'running' || queue.status === 'stopping';
   const now = useNow(running);
   const summary = summarizeQueue(items, queue, now);
@@ -252,7 +355,9 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
         : queue.status === 'running'
           ? active
             ? `Working on file ${position} of ${items.length}: ${sanitizeDisplayName(active.name)}`
-            : 'Waiting for files to be checked.'
+            : summary.importing > 0
+              ? 'Waiting for media from links to download.'
+              : 'Waiting for files to be checked.'
           : summary.remaining > 0
             ? `${plural(summary.remaining, 'file', 'files')} waiting.`
             : null;
@@ -272,6 +377,11 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
       ) : null}
       {headline ? <p className="queue-summary__headline">{headline}</p> : null}
       <QueueTape items={items} percent={percent} />
+      <ImportProgress
+        imports={summarizeImports(items)}
+        onCancel={actions.onCancelImports}
+        onRetry={actions.onRetryImports}
+      />
       <dl className="stats queue-summary__stats">
         <div>
           <dt>Files</dt>
@@ -285,6 +395,12 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
           <dt>Remaining</dt>
           <dd className="tabular">{summary.remaining}</dd>
         </div>
+        {summary.importing > 0 ? (
+          <div>
+            <dt>Importing</dt>
+            <dd className="tabular">{summary.importing}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>Failed</dt>
           <dd className="tabular">{summary.failed}</dd>
@@ -331,6 +447,93 @@ function QueueSummary({ items, queue }: { items: QueueItem[]; queue: QueueState 
           </>
         ) : null}
       </dl>
+    </div>
+  );
+}
+
+/** Downloads from links, all together, while any are in progress. */
+function ImportProgress({
+  imports,
+  onCancel,
+  onRetry,
+}: {
+  imports: ImportSummary;
+  onCancel: () => void;
+  onRetry: () => void;
+}) {
+  const pending = imports.queued + imports.active;
+  if (pending === 0 && imports.retryable === 0) return null;
+  // Interrupted downloads continue where they stopped when they can; failed ones start over.
+  const retryLabel =
+    imports.retryable === 1 ? 'Retry import' : `Retry ${imports.retryable} imports`;
+  const buttons = (
+    <div className="import-progress__actions">
+      {pending > 0 ? (
+        <button type="button" className="button button--small" onClick={onCancel}>
+          <Ban size={14} aria-hidden="true" />
+          {pending === 1 ? 'Cancel import' : 'Cancel imports'}
+        </button>
+      ) : null}
+      {imports.retryable > 0 ? (
+        <button type="button" className="button button--small" onClick={onRetry}>
+          <RotateCcw size={14} aria-hidden="true" />
+          {retryLabel}
+        </button>
+      ) : null}
+    </div>
+  );
+  if (pending === 0) {
+    const failed = imports.retryable - imports.stopped;
+    const text = [
+      imports.stopped === 0
+        ? ''
+        : imports.stopped === 1
+          ? '1 download stopped before it finished.'
+          : `${imports.stopped} downloads stopped before they finished.`,
+      failed === 0
+        ? ''
+        : failed === 1
+          ? '1 link could not be imported.'
+          : `${failed} links could not be imported.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return (
+      <div className="import-progress" data-testid="import-progress">
+        <p className="import-progress__text">
+          <span>{text}</span>
+        </p>
+        {buttons}
+      </div>
+    );
+  }
+  const parts = [];
+  if (imports.active > 0) parts.push(`${imports.active} in progress`);
+  if (imports.queued > 0) parts.push(`${imports.queued} waiting`);
+  if (imports.imported > 0) parts.push(`${imports.imported} imported`);
+  if (imports.failed > 0) parts.push(`${imports.failed} failed`);
+  const bytes =
+    imports.totalBytes !== null && imports.totalBytes > 0
+      ? `${formatBytes(imports.receivedBytes)} of ${formatBytes(imports.totalBytes)}`
+      : imports.receivedBytes > 0
+        ? `${formatBytes(imports.receivedBytes)} downloaded`
+        : null;
+  return (
+    <div className="import-progress" data-testid="import-progress">
+      <p className="import-progress__text">
+        <span>{`Importing links: ${parts.join(', ')}.`}</span>
+        {bytes ? <span className="tabular">{bytes}</span> : null}
+      </p>
+      <ProgressBar
+        value={
+          imports.totalBytes !== null && imports.totalBytes > 0
+            ? imports.receivedBytes / imports.totalBytes
+            : null
+        }
+        label="Downloads from links"
+        valueText={bytes ?? 'Starting'}
+      />
+      {buttons}
     </div>
   );
 }
@@ -391,6 +594,10 @@ interface QueueRowProps {
 }
 
 /** One file. Rows only re-render when their own file changes. */
+/** Where focus goes in a row whose focused control went away. */
+const ROW_FOCUS_TARGETS =
+  '.queue-row__actions button:not([disabled]), [data-remove]:not([disabled])';
+
 const QueueRow = memo(function QueueRow({
   item,
   selected,
@@ -424,30 +631,67 @@ const QueueRow = memo(function QueueRow({
     activeMs: job.progress.activeMs - job.progress.runStartActiveMs,
     windowsDone: job.progress.windowsDone,
   });
-  const needsFile = item.file === null && ['waiting', 'paused', 'interrupted'].includes(status);
-  const Icon = checking ? LoaderCircle : unreadable ? CircleX : STATUS_ICONS[status];
-  const label = checking
-    ? 'Checking file'
-    : unreadable
-      ? 'Cannot be transcribed'
-      : STATUS_LABELS[status];
+  const source = item.source;
+  const importing = isImporting(item);
+  // Media from a link is imported again rather than selected.
+  const needsFile =
+    !source && item.file === null && ['waiting', 'paused', 'interrupted'].includes(status);
+  const state = rowState(item, checking, unreadable);
+  const Icon = state.icon;
+  const label = state.label;
+  const importError = source && needsImport(item) ? source.import.error : null;
+  // Without disk storage the download is held in memory: limited, and lost when the page closes.
+  const inMemory =
+    source?.import.storage === 'memory' &&
+    status !== 'completed' &&
+    (importing || source.import.status === 'ready');
+  const download = source && importing ? downloadText(source) : null;
+  // A link's size is known once the server announces it (a local file's always is).
+  const sizeBytes =
+    !source || item.file
+      ? item.size
+      : (source.import.totalBytes ?? source.metadata?.totalBytes ?? null);
   const processedSec =
     status === 'completed' && totalSec !== null ? totalSec : job.progress.processedSec;
 
+  const rowRef = useRef<HTMLLIElement>(null);
+  /** Focus is somewhere in this row (it stays set when the focused control is removed). */
+  const hadFocus = useRef(false);
+  const importStatus = source?.import.status;
+  // An import changes the row's controls on its own (a download finishing removes its Cancel
+  // button): focus on a control that went away moves to the row's next control instead of
+  // falling back to the top of the page.
+  useEffect(() => {
+    if (!hadFocus.current || !focusLost()) return;
+    rowRef.current?.querySelector<HTMLElement>(ROW_FOCUS_TARGETS)?.focus();
+  }, [importStatus]);
+
   return (
     <li
+      ref={rowRef}
+      onFocus={() => (hadFocus.current = true)}
+      onBlur={(event) => {
+        const left = event.target;
+        // Moving focus elsewhere clears the claim; a control removed from the page keeps it.
+        queueMicrotask(() => {
+          if (left.isConnected && !rowRef.current?.contains(document.activeElement)) {
+            hadFocus.current = false;
+          }
+        });
+      }}
       className="queue-row"
       data-testid="queue-row"
       data-item-id={item.id}
       data-selected={selected || undefined}
       data-status={status}
+      data-import-status={source?.import.status}
       aria-current={selected ? 'true' : undefined}
-      aria-busy={checking || isActive(status)}
+      aria-busy={checking || importing || isActive(status)}
     >
       <Icon
         className="queue-row__icon"
-        data-status-icon={checking ? 'checking' : unreadable ? 'unreadable' : status}
-        data-spinning={checking || (isActive(status) && status !== 'pausing') || undefined}
+        data-status-icon={state.key}
+        data-spinning={state.spinning || undefined}
         size={20}
         aria-hidden="true"
       />
@@ -461,10 +705,20 @@ const QueueRow = memo(function QueueRow({
             {percent !== null && showProgress ? <span className="tabular">{percent}%</span> : null}
           </p>
         </div>
+        {source ? (
+          // Long links are cut short on screen; focusing (or tapping) the link shows all of it.
+          <p className="queue-row__source" tabIndex={0} title={source.displayUrl}>
+            <LinkIcon size={12} aria-hidden="true" />
+            <span className="visually-hidden">Imported from </span>
+            <span className="queue-row__url" dir="ltr">
+              {source.displayUrl}
+            </span>
+          </p>
+        ) : null}
         <dl className="queue-row__facts">
           <div>
             <dt>Size</dt>
-            <dd className="tabular">{formatBytes(item.size)}</dd>
+            <dd className="tabular">{sizeBytes === null ? 'Unknown' : formatBytes(sizeBytes)}</dd>
           </div>
           {info ? (
             <>
@@ -490,6 +744,22 @@ const QueueRow = memo(function QueueRow({
             </>
           ) : null}
         </dl>
+        {source && download ? (
+          <div className="queue-row__progress">
+            <ProgressBar
+              value={
+                source.import.status === 'downloading' &&
+                source.import.totalBytes !== null &&
+                source.import.totalBytes > 0
+                  ? source.import.receivedBytes / source.import.totalBytes
+                  : null
+              }
+              label={`Download of ${name}`}
+              valueText={download}
+            />
+            <p className="queue-row__timing tabular">{download}</p>
+          </div>
+        ) : null}
         {showProgress && totalSec !== null ? (
           <div className="queue-row__progress">
             <ProgressBar
@@ -528,7 +798,27 @@ const QueueRow = memo(function QueueRow({
         {problems.map((problem) => (
           <ProblemMessage key={problem.code} problem={problem} />
         ))}
-        {job.error && !isActive(status) ? (
+        {inMemory ? (
+          <div className="notice notice--warning" data-memory-note>
+            <TriangleExclamationPoint size={16} aria-hidden="true" />
+            <div>
+              <p>Kept in memory, because this browser cannot save downloads to its storage.</p>
+              <p className="notice__hint">
+                {`Imports are limited to ${formatBytes(MEMORY_IMPORT_LIMIT)}, and this one is lost if the page is closed or reloaded.`}
+              </p>
+            </div>
+          </div>
+        ) : null}
+        {importError ? (
+          <div className="notice notice--error" data-import-error={importError.code}>
+            <CircleX size={16} aria-hidden="true" />
+            <div>
+              <p>{importError.message}</p>
+              {importError.hint ? <p className="notice__hint">{importError.hint}</p> : null}
+            </div>
+          </div>
+        ) : null}
+        {job.error && !isActive(status) && job.error !== importError?.message ? (
           <p className="notice notice--error">
             <CircleX size={16} aria-hidden="true" />
             <span>{job.error}</span>
@@ -554,6 +844,15 @@ const QueueRow = memo(function QueueRow({
           settings={settings}
           actions={actions}
         />
+        {source && needsImport(item) ? (
+          <ReplaceLink
+            name={name}
+            itemId={item.id}
+            hasLink={source.url !== null}
+            allowPrivateNetwork={settings.allowLocalNetworkImports}
+            onReplace={actions.onReplaceLink}
+          />
+        ) : null}
       </div>
       <button
         type="button"
@@ -602,7 +901,7 @@ function QueueRowActions({
       </button>,
     );
   }
-  if (available.view && !selected) {
+  if (available.view && !selected && !awaitingMedia(item)) {
     buttons.push(
       <button
         key="view"
@@ -616,7 +915,40 @@ function QueueRowActions({
       </button>,
     );
   }
-  if (needsFile) {
+  const source = item.source;
+  if (source && isImporting(item)) {
+    buttons.push(
+      <button
+        key="cancel-import"
+        type="button"
+        className="button button--small"
+        data-cancel-import
+        aria-label={`Cancel import of ${name}`}
+        onClick={() => actions.onCancelImport(item.id)}
+      >
+        <Ban size={14} aria-hidden="true" />
+        Cancel import
+      </button>,
+    );
+  } else if (source && needsImport(item)) {
+    if (canRetryImport(item)) {
+      // Part of the media is kept when the download can continue where it stopped.
+      const resume = canResumeDownload(source.import);
+      buttons.push(
+        <button
+          key="retry-import"
+          type="button"
+          className="button button--small"
+          data-retry-import
+          aria-label={resume ? `Resume download of ${name}` : `Retry import of ${name}`}
+          onClick={() => actions.onRetryImport(item.id)}
+        >
+          <RotateCcw size={14} aria-hidden="true" />
+          {resume ? 'Resume download' : 'Retry import'}
+        </button>,
+      );
+    }
+  } else if (needsFile) {
     buttons.push(
       <button
         key="select"
@@ -645,6 +977,148 @@ function QueueRowActions({
   }
   if (buttons.length === 0) return null;
   return <div className="queue-row__actions">{buttons}</div>;
+}
+
+/**
+ * Gives a link item a new link, for example when a signed link expired, or when the link was not
+ * kept (signed links are not saved in the browser). Checked like any link before it is used.
+ */
+function ReplaceLink({
+  name,
+  itemId,
+  hasLink,
+  allowPrivateNetwork,
+  onReplace,
+}: {
+  name: string;
+  itemId: string;
+  hasLink: boolean;
+  allowPrivateNetwork: boolean;
+  onReplace: QueueActions['onReplaceLink'];
+}) {
+  const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const openRef = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [error, setError] = useState<{ message: string; hint?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    setText('');
+    setError(null);
+    focusAfterRender(() => openRef.current);
+  };
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (busy) return;
+    const check = checkMediaUrl(text, pageRules(allowPrivateNetwork));
+    if (!check.ok) {
+      setError(check.error);
+      inputRef.current?.focus();
+      return;
+    }
+    setBusy(true);
+    const replaced = await onReplace(itemId, check.descriptor);
+    setBusy(false);
+    if (!replaced) {
+      setError({
+        message: 'This link is already used by another file in the queue.',
+        hint: 'Use a different link, or remove the other file first.',
+      });
+      inputRef.current?.focus();
+      return;
+    }
+    setOpen(false);
+    setText('');
+    setError(null);
+    announce(`Importing ${name} from the new link.`);
+  };
+
+  if (!open) {
+    return (
+      <div className="queue-row__actions">
+        {hasLink ? null : (
+          <p className="field-hint queue-row__hint">
+            Signed links are not saved in this browser. Paste the link again to import it.
+          </p>
+        )}
+        <button
+          ref={openRef}
+          type="button"
+          className="button button--small button--ghost"
+          data-replace-link
+          aria-label={hasLink ? `Replace link of ${name}` : `Paste link again for ${name}`}
+          onClick={() => setOpen(true)}
+        >
+          <PenLine size={14} aria-hidden="true" />
+          {hasLink ? 'Replace link' : 'Paste link again'}
+        </button>
+      </div>
+    );
+  }
+  const inputId = `${id}-link`;
+  const errorId = `${id}-error`;
+  return (
+    <form
+      className="replace-link"
+      noValidate
+      onSubmit={(event) => void submit(event)}
+      aria-label={`New link for ${name}`}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <label htmlFor={inputId} className="field-label">
+        New link for this recording
+      </label>
+      <input
+        ref={inputRef}
+        id={inputId}
+        className="input replace-link__input"
+        type="text"
+        inputMode="url"
+        autoComplete="off"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        placeholder="https://example.com/video.mp4"
+        value={text}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
+        onChange={(event) => {
+          setText(event.currentTarget.value);
+          if (error) setError(null);
+        }}
+      />
+      {error ? (
+        <div id={errorId} className="notice notice--error" role="alert">
+          <CircleX size={16} aria-hidden="true" />
+          <div>
+            <p>{error.message}</p>
+            {error.hint ? <p className="notice__hint">{error.hint}</p> : null}
+          </div>
+        </div>
+      ) : null}
+      <div className="queue-row__actions">
+        <button type="submit" className="button button--small button--inverse" disabled={busy}>
+          Import from this link
+        </button>
+        <button type="button" className="button button--small button--ghost" onClick={close}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
 }
 
 export function ProblemMessage({ problem }: { problem: MediaProblem }) {

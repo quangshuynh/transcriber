@@ -76,6 +76,11 @@ describe('job lifecycle', () => {
     }
     expect(canTransition('completed', 'interrupt')).toBe(false);
     expect(canTransition('waiting', 'interrupt')).toBe(false);
+    // A file whose media could not be imported fails without starting.
+    expect(transition('waiting', 'fail')).toBe('failed');
+    // A partly transcribed job keeps its place when its media cannot be imported again.
+    expect(tryTransition('paused', 'fail')).toBe('paused');
+    expect(tryTransition('interrupted', 'fail')).toBe('interrupted');
   });
 
   it('puts failed, cancelled, and incomplete jobs back in line, but never a completed one', () => {

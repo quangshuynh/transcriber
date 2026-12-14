@@ -8,6 +8,8 @@ import { defineConfig, devices } from '@playwright/test';
 const PREVIEW_PORT = 4173;
 // Vite allows one dev server per project, so a dev server already running locally is reused.
 const DEV_PORT = 5173;
+// Serves media fixtures for the URL import tests (tests/e2e/support/media-server.mjs).
+const MEDIA_PORT = Number(process.env.MEDIA_SERVER_PORT ?? 4321);
 const PREVIEW_URL = `http://localhost:${PREVIEW_PORT}/transcriber/`;
 const DEV_URL = `http://localhost:${DEV_PORT}/transcriber/`;
 const CI = Boolean(process.env.CI);
@@ -94,6 +96,12 @@ export default defineConfig<{ device: 'wasm' | 'webgpu' }>({
       url: DEV_URL,
       reuseExistingServer: !CI,
       timeout: 120_000,
+    },
+    {
+      command: `node tests/e2e/support/media-server.mjs ${MEDIA_PORT}`,
+      url: `http://127.0.0.1:${MEDIA_PORT}/__requests`,
+      reuseExistingServer: !CI,
+      timeout: 30_000,
     },
   ],
 });

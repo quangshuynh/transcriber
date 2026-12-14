@@ -1,7 +1,7 @@
 import { selectedTrack } from '../lib/media/validation';
 import { ACTIVE_STATUSES, type JobState } from './job';
 import { queueElapsedMs, type QueueState } from './queue';
-import { isItemReady } from './selectors';
+import { canRetryImport, isImporting, isItemReady } from './selectors';
 import type { QueueItem } from './types';
 
 /** Work measured in this run before the queue estimates the time left (see lib/jobs/progress). */
@@ -26,6 +26,8 @@ export interface QueueSummary {
   unreadable: number;
   /** Files still being inspected. */
   checking: number;
+  /** Media from links still being downloaded or checked. */
+  importing: number;
   /** Total length of the recordings that can be transcribed (when known). */
   durationSec: number;
   /** How much of that length is done, counting each file by its length. */
@@ -77,6 +79,7 @@ export function summarizeQueue(
     cancelled: 0,
     unreadable: 0,
     checking: 0,
+    importing: 0,
     durationSec: 0,
     doneSec: 0,
     fraction: null,
@@ -89,8 +92,14 @@ export function summarizeQueue(
   for (const item of items) {
     const job = item.job;
     if (item.probe.status === 'pending') {
-      summary.checking += 1;
-      summary.remaining += 1;
+      // Media from a link that never arrived: the import failed or was cancelled.
+      if (job.status === 'failed') summary.failed += 1;
+      else if (job.status === 'cancelled') summary.cancelled += 1;
+      else {
+        if (isImporting(item)) summary.importing += 1;
+        else summary.checking += 1;
+        summary.remaining += 1;
+      }
       continue;
     }
     if (!isItemReady(item)) {
@@ -126,5 +135,77 @@ export function summarizeQueue(
     const speed = queue.measuredSec / (queue.measuredMs / 1000);
     summary.etaSec = speed > 0 ? leftSec / speed : null;
   }
+  return summary;
+}
+
+export interface ImportSummary {
+  /** Items from links. */
+  total: number;
+  /** Waiting for a download slot. */
+  queued: number;
+  /** Connecting, downloading, or being checked. */
+  active: number;
+  /** Media arrived (some of it may since have been released after transcription). */
+  imported: number;
+  /** Failed or interrupted imports that need to be retried. */
+  failed: number;
+  /** Of those, the ones that still have a link to retry from. */
+  retryable: number;
+  /** Of the retryable ones, downloads that stopped before they finished (interrupted). */
+  stopped: number;
+  cancelled: number;
+  /** Bytes received by the downloads still in progress. */
+  receivedBytes: number;
+  /** Their total size; null while any of them has not announced its size. */
+  totalBytes: number | null;
+}
+
+/** Progress of the imports from links, overall: what a batch of links is doing. */
+export function summarizeImports(items: readonly QueueItem[]): ImportSummary {
+  const summary: ImportSummary = {
+    total: 0,
+    queued: 0,
+    active: 0,
+    imported: 0,
+    failed: 0,
+    retryable: 0,
+    stopped: 0,
+    cancelled: 0,
+    receivedBytes: 0,
+    totalBytes: 0,
+  };
+  for (const item of items) {
+    const state = item.source?.import;
+    if (!state) continue;
+    summary.total += 1;
+    switch (state.status) {
+      case 'queued':
+        summary.queued += 1;
+        break;
+      case 'connecting':
+      case 'downloading':
+      case 'validating':
+        summary.active += 1;
+        summary.receivedBytes += state.receivedBytes;
+        if (state.status === 'connecting' || state.totalBytes === null) summary.totalBytes = null;
+        else if (summary.totalBytes !== null) summary.totalBytes += state.totalBytes;
+        break;
+      case 'ready':
+        summary.imported += 1;
+        break;
+      case 'failed':
+      case 'interrupted':
+        summary.failed += 1;
+        if (canRetryImport(item)) {
+          summary.retryable += 1;
+          if (state.status === 'interrupted') summary.stopped += 1;
+        }
+        break;
+      case 'cancelled':
+        summary.cancelled += 1;
+        break;
+    }
+  }
+  if (summary.active === 0) summary.totalBytes = null;
   return summary;
 }

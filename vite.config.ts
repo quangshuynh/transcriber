@@ -31,8 +31,11 @@ function thirdPartyNotices(): Plugin {
  * Content Security Policy for the production page. Scripts and workers may only come from the
  * site itself (WebAssembly compilation is allowed for the speech runtime), the page may only
  * contact the site and the Hugging Face Hub (model files are served from huggingface.co and its
- * hf.co CDN), and media and images may only be local. Development keeps Vite's own inline scripts
- * working, so the policy is added to the built page only.
+ * hf.co CDN), and media and images may only be local. Imports from links are downloaded in a
+ * dedicated worker, which this meta-tag policy does not cover (a worker's policy comes from its
+ * own response headers), so the page itself never contacts the hosts of imported media; what
+ * limits those downloads is the app's own link checks. Development keeps Vite's own inline
+ * scripts working, so the policy is added to the built page only.
  */
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",

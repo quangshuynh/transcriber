@@ -8,6 +8,8 @@ export const EXPORT_FORMATS: readonly ExportFormat[] = ['md', 'txt', 'srt', 'vtt
 export const MARKDOWN_PRESETS: readonly MarkdownPreset[] = ['clean', 'timestamped', 'minimal'];
 /** Seconds between timestamps in timestamped exports; 0 means every segment. */
 export const TIMESTAMP_INTERVALS: readonly number[] = [0, 15, 30, 60, 300];
+/** How many links may download at the same time. */
+export const IMPORT_CONCURRENCY_CHOICES: readonly number[] = [1, 2, 3, 4];
 
 export const SETTINGS_STORAGE_KEY = 'transcriber.settings';
 export const SETTINGS_VERSION = 1;
@@ -37,6 +39,15 @@ export interface Settings {
   timestampInterval: number;
   /** [HH:MM:SS] markers in plain-text exports. */
   textTimestamps: boolean;
+  /**
+   * Include the link an imported recording came from in exports (without credentials or
+   * access tokens); otherwise only its file name.
+   */
+  exportSourceUrl: boolean;
+  /** Links downloaded at the same time. */
+  importConcurrency: number;
+  /** Allow importing from this device or the local network (blocked by default). */
+  allowLocalNetworkImports: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -55,6 +66,9 @@ export const DEFAULT_SETTINGS: Settings = {
   exportMetadata: true,
   timestampInterval: 15,
   textTimestamps: false,
+  exportSourceUrl: true,
+  importConcurrency: 2,
+  allowLocalNetworkImports: false,
 };
 
 const MAX_PROMPT_LENGTH = 1000;
@@ -89,6 +103,8 @@ export function migrateSettings(raw: unknown): Settings {
     'rememberFileAccess',
     'exportMetadata',
     'textTimestamps',
+    'exportSourceUrl',
+    'allowLocalNetworkImports',
   ] as const) {
     if (typeof source[key] === 'boolean') settings[key] = source[key] as boolean;
   }
@@ -100,6 +116,9 @@ export function migrateSettings(raw: unknown): Settings {
   }
   if (TIMESTAMP_INTERVALS.includes(source.timestampInterval as number)) {
     settings.timestampInterval = source.timestampInterval as number;
+  }
+  if (IMPORT_CONCURRENCY_CHOICES.includes(source.importConcurrency as number)) {
+    settings.importConcurrency = source.importConcurrency as number;
   }
   if (typeof source.initialPrompt === 'string') {
     settings.initialPrompt = source.initialPrompt.slice(0, MAX_PROMPT_LENGTH);

@@ -9,7 +9,8 @@ model inside your browser, so your recordings never leave your device.
 
 ## How it works
 
-1. Drop video or audio files onto the page, or choose them.
+1. Drop video or audio files onto the page, choose them, or paste a link to a video or audio
+   file under **Import from URL**.
 2. Select **Transcribe**. Every file in the queue is transcribed in turn, including files you add
    while it runs. The first time, the speech recognition model is downloaded (from 44 MB
    to 1.5 GB depending on the model); after that it works offline.
@@ -19,7 +20,12 @@ model inside your browser, so your recordings never leave your device.
 ## Features
 
 - **Private.** Files are read and transcribed on your device. Nothing is uploaded, and there are
-  no accounts, analytics, or tracking.
+  no accounts, analytics, or tracking. Links you import are downloaded straight from the website
+  that hosts the file, without cookies, and never through another server.
+- **Import from links.** Paste a direct link to a video or audio file, or many links at once, one
+  per line. Each file is downloaded to your device with progress in real bytes, then transcribed
+  like any other file. Downloads can be cancelled, retried, and resumed, and they run while other
+  files are being transcribed. See [Importing from links](#importing-from-links).
 - **Any length.** Recordings are processed piece by piece with a fixed amount of memory, so a
   four-hour lecture works like a five-minute clip. Silence is skipped and timestamps match the
   recording.
@@ -45,6 +51,65 @@ model inside your browser, so your recordings never leave your device.
 - **Accessible.** Keyboard and screen reader support, light and dark themes, and a layout that
   works on phones.
 
+## Importing from links
+
+Choose **Import from URL**, paste a link, and select **Import and transcribe** (or **Import** to
+transcribe later). **Import several links** takes one link per line: each line is checked on its
+own, repeated links are skipped, and lines that cannot be imported stay in the box with the reason,
+while the others are added to the queue in order.
+
+**Which links work.** Links that lead straight to a media file, such as
+`https://example.com/video.mp4`, including signed links from cloud storage and links that
+redirect to the file. The file's contents decide what it is, not its extension or the type the
+server reports: MP4, MOV, M4V, MKV, and WebM videos, and MP3, WAV, M4A, AAC, FLAC, OGG, and Opus
+audio. The browser still has to be able to decode the audio, which is checked before
+transcription starts.
+
+**Which links do not.** Pages on YouTube (including Shorts), X/Twitter, Instagram, TikTok,
+Facebook, Reddit, Vimeo, Twitch, and SoundCloud are recognized and explained, but not imported:
+Transcriber does not extract media from web pages. Links that need you to be signed in do not work
+either, because no cookies or saved sign-ins are sent. If you are allowed to download such a
+recording, download it yourself and add it with **Upload files**.
+
+**The website must allow it.** A browser only lets a page read a file from another website when
+that website allows it (with CORS headers). Many file hosts and storage services do; when one does
+not, the browser blocks the download, and the page cannot tell exactly why, so Transcriber lists
+the likely causes. Nothing is routed through a proxy to get around this.
+
+**What happens to the file.** It is written to this site's private storage in your browser as it
+arrives, so memory use stays the same for any file size; browsers without that storage keep it in
+memory instead, limited to 1 GB, and the queue says so. It is deleted when you remove it from the
+queue or cancel the import, and once its transcript is finished it is deleted the next time the
+page opens. After a reload, a download that stopped can continue where it left off if the website
+supports resuming, and finished downloads are picked up again from storage.
+
+**Links with access tokens.** Parameters such as `X-Amz-Signature`, `token`, or `Expires` are
+removed from links wherever they are shown, saved, or exported. Such a link is never saved, so
+after a reload it has to be pasted again (**Paste link again**). A link that has expired can be
+replaced without removing the file from the queue (**Replace link**). By default, exports include
+the source link without those parameters; **Source link** in the export options leaves it out.
+
+**Local addresses.** Links to this device or your local network (such as `http://localhost` or
+`http://192.168.1.10`) are refused by default, before anything is requested, so a pasted link cannot
+point your browser at a router or printer. A download that a website redirects to such an address is
+refused too, though only once the browser has followed the redirect. To import from a server you run
+yourself, turn on **Allow links to this device and the local network** in Settings. The published
+site is served over HTTPS, so there plain `http://` links work only for this device (`localhost` or
+`127.0.0.1`); other addresses need `https://`.
+
+### Troubleshooting
+
+| Message                                                                         | What to do                                                                                                                                         |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Your browser could not retrieve this media."                                   | The host may not allow downloads from other websites, may need a sign-in, or may be down. Download the file yourself and add it with Upload files. |
+| "This link opened a web page, not a video or audio file."                       | Use the link to the file itself, not to the page that plays it.                                                                                    |
+| "This is a YouTube video page, not a direct media file." (or another site)      | Import from that site is not supported. Upload a copy you are allowed to download.                                                                 |
+| "This link has expired or is no longer valid."                                  | Get a new link where you found it, then use **Replace link**.                                                                                      |
+| "This link requires signing in" or "The host denied access"                     | The file is not public. Transcriber does not sign in or send cookies.                                                                              |
+| "…a format Transcriber cannot read."                                            | Convert the file to MP4, WebM, MP3, or WAV.                                                                                                        |
+| "The download was interrupted…" or "stopped when the page closed"               | Select **Resume download** or **Retry import**.                                                                                                    |
+| "There is not enough browser storage…" or "…downloads of up to 1 GB in memory…" | Free up space, or download the file yourself and add it with Upload files.                                                                         |
+
 ## Models
 
 | Model                  | Download (GPU) | Download (CPU) | Good for                            |
@@ -68,6 +133,9 @@ using an hour of continuous speech whose script is known:
 - **Ten minutes in about 1 minute 20 seconds** with Whisper Base, on the GPU or the CPU.
 - **Memory stays flat.** Everything except the model processes a four-hour, 2.8 GB recording in
   37 seconds with a fixed 9.6 MB audio buffer.
+- **Imports from links too.** Importing a generated four-hour recording (460.8 MB) from a local
+  server, the import worker held at most 1.3 MB, about the same as for one hour (measured in
+  headless Chromium on a different desktop, with an AMD Ryzen 9 9950X).
 
 See [docs/benchmarks.md](docs/benchmarks.md) for the method, all results, and how to reproduce
 them.
@@ -84,6 +152,13 @@ makes it faster where available. Tested so far:
 | Firefox 159 (Playwright)          | Browser tests with the real model                 | All tests pass; Firefox kept WebGPU off on this machine, so it ran on the CPU                             |
 | WebKit 27.2 (Playwright, Windows) | Browser tests with the real model                 | The interface works and WAV files transcribe; this build cannot decode AAC or H.264 (MP4, M4A, MOV) audio |
 
+Importing from links (version 2.0) was checked with its browser tests, against the production
+build and a local media server. They all pass in Chromium 159 and Firefox 159 (the memory
+measurement runs only in Chromium). In WebKit 27.2 for Windows, links download and are
+identified, and the tests for failed links, cancelling, and resuming pass; but that build cannot
+save downloads to the private file system, so it keeps them in memory (and the reload test is
+skipped), and it cannot decode AAC or Opus audio, so the tests that transcribe such files fail.
+
 Safari, Edge, and mobile browsers have not been tested yet. Playwright's WebKit for Windows lacks
 codecs that Safari includes, so its results say little about Safari.
 
@@ -92,6 +167,8 @@ codecs that Safari includes, so its results say little about Safari.
 | Adding files                                                              | Exporting                                                                   |
 | ------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | ![Light theme with three files waiting](docs/screenshots/start-light.png) | ![Export options with a Markdown preview](docs/screenshots/export-dark.png) |
+
+![Importing from links: one file imported, one downloading, and an expired link explained](docs/screenshots/url-import-dark.png)
 
 ![A queue of recordings: one completed, one being transcribed, others waiting](docs/screenshots/queue-light.png)
 
@@ -108,6 +185,12 @@ codecs that Safari includes, so its results say little about Safari.
 - Raw AAC files (`.aac`) cannot record the encoder's start-up delay, so their timestamps can be
   about 23 ms late. MP4, M4A, and the other containers are exact.
 - Models are downloaded from the Hugging Face Hub, which must be reachable the first time.
+- Importing from links only works with direct links to files on websites that allow other sites
+  to download them (CORS). Video pages, playlists, and links that need a sign-in are not
+  supported. A download can continue after an interruption only if the website supports range
+  requests and the file has not changed.
+- In browsers without the origin private file system, imports are kept in memory, limited to 1 GB,
+  and lost when the page closes.
 - Browsers may delete stored models and saved transcripts when the device runs low on space.
 - If the model stops responding without an error (for example, a GPU driver hang that the browser
   does not report as a lost device), later transcriptions wait for it. Reloading the page
@@ -125,8 +208,12 @@ npm run test:e2e   # browser tests with the real model (first run: npm run test:
 npm run build      # production build in dist/
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for all checks and guidelines, and
-[docs/architecture.md](docs/architecture.md) for how it works.
+The browser tests start a local media server (`tests/e2e/support/media-server.mjs`) for the URL
+import tests; nothing is fetched from the internet except the model files on the first run.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for all checks and guidelines,
+[docs/architecture.md](docs/architecture.md) for how it works, and
+[docs/roadmap.md](docs/roadmap.md) for what may come next.
 
 Pushing to `main` deploys the site to GitHub Pages through
 [.github/workflows/deploy.yml](.github/workflows/deploy.yml).

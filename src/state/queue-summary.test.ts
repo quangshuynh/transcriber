@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { createRemoteSource, type ImportStatus } from '../lib/import/types';
+import { checkMediaUrl } from '../lib/import/url';
 import type { MediaInfo } from '../lib/media/types';
 import { createJobState, type JobStatus } from './job';
 import { INITIAL_QUEUE_STATE, type QueueState } from './queue';
-import { jobPercent, summarizeQueue } from './queue-summary';
+import { jobPercent, summarizeImports, summarizeQueue } from './queue-summary';
 import type { QueueItem } from './types';
 
 function info(durationSec: number | null): MediaInfo {
@@ -122,6 +124,43 @@ describe('queue summary', () => {
     });
   });
 
+  it('counts media from links by its import until it has arrived', () => {
+    const check = checkMediaUrl('https://example.com/a.mp4', {
+      allowPrivateNetwork: false,
+      pageProtocol: 'https:',
+    });
+    if (!check.ok) throw new Error('invalid link');
+    const remote = (id: string, status: JobStatus, importStatus: ImportStatus): QueueItem => {
+      const source = createRemoteSource(check.descriptor, false);
+      return {
+        ...file(id, status, null),
+        file: null,
+        probe: { status: 'pending' },
+        source: { ...source, import: { ...source.import, status: importStatus } },
+      };
+    };
+    const summary = summarizeQueue(
+      [
+        remote('downloading', 'waiting', 'downloading'),
+        remote('queued', 'waiting', 'queued'),
+        remote('failed', 'failed', 'failed'),
+        remote('cancelled', 'cancelled', 'cancelled'),
+        file('local', 'waiting', 60),
+      ],
+      running,
+      0,
+    );
+    expect(summary).toMatchObject({
+      total: 5,
+      importing: 2,
+      checking: 0,
+      remaining: 3,
+      failed: 1,
+      cancelled: 1,
+      durationSec: 60,
+    });
+  });
+
   it('leaves files of unknown length out of the weighting', () => {
     const items = [file('known', 'completed', 100), file('unknown', 'transcribing', null)];
     expect(summarizeQueue(items, running, 0).fraction).toBe(1);
@@ -169,5 +208,56 @@ describe('job percent', () => {
     expect(jobPercent(file('a', 'transcribing', 60, 59.9).job)).toBe(99);
     expect(jobPercent(file('a', 'transcribing', 60, 30).job)).toBe(50);
     expect(jobPercent(file('a', 'waiting', null).job)).toBeNull();
+  });
+});
+
+describe('summarizeImports', () => {
+  const check = checkMediaUrl('https://example.com/a.mp4', {
+    allowPrivateNetwork: false,
+    pageProtocol: 'https:',
+  });
+  if (!check.ok) throw new Error('invalid link');
+  const remote = (status: ImportStatus, receivedBytes = 0, totalBytes: number | null = null) => {
+    const source = createRemoteSource(check.descriptor, false);
+    const arrived = status === 'ready';
+    return {
+      ...file(status, 'waiting', null),
+      file: arrived ? new File(['x'], 'a.mp4') : null,
+      source: { ...source, import: { ...source.import, status, receivedBytes, totalBytes } },
+    };
+  };
+
+  it('adds up the downloads in progress', () => {
+    expect(
+      summarizeImports([
+        remote('downloading', 10, 100),
+        remote('validating', 50, 50),
+        remote('queued'),
+        remote('ready', 70, 70),
+        remote('failed'),
+        remote('interrupted', 30, 90),
+        remote('cancelled'),
+        file('local', 'waiting', 60),
+      ]),
+    ).toEqual({
+      total: 7,
+      queued: 1,
+      active: 2,
+      imported: 1,
+      failed: 2,
+      retryable: 2,
+      stopped: 1,
+      cancelled: 1,
+      receivedBytes: 60,
+      totalBytes: 150,
+    });
+  });
+
+  it('has no total while a download in progress has not announced its size', () => {
+    expect(
+      summarizeImports([remote('downloading', 10, 100), remote('downloading', 5)]),
+    ).toMatchObject({ active: 2, receivedBytes: 15, totalBytes: null });
+    expect(summarizeImports([remote('connecting')]).totalBytes).toBeNull();
+    expect(summarizeImports([remote('ready', 70, 70)]).totalBytes).toBeNull();
   });
 });

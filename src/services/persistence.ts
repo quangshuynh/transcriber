@@ -1,17 +1,23 @@
+import { describeImportError } from '../lib/import/errors';
+import { IMPORT_IN_PROGRESS, createImportState, type RemoteSource } from '../lib/import/types';
 import { selectedTrack } from '../lib/media/validation';
 import {
   openTranscriberDb,
   type Db,
   type FileIdentity,
+  type ImportRecord,
   type JobRecord,
   type StoredJobSettings,
   type StoredJobStatus,
+  type StoredSource,
 } from '../lib/storage/db';
 import { identifyFile } from '../lib/storage/fingerprint';
 import {
   clearHistory,
+  deleteImport,
   deleteJob,
   loadEdits,
+  loadImports,
   loadJob,
   loadJobs,
   loadSegments,
@@ -19,6 +25,7 @@ import {
   replaceSegments,
   resetJob,
   saveEdits,
+  saveImport,
   saveWindow,
   updateJob,
   upsertJob,
@@ -133,6 +140,78 @@ function checkpointOf(job: JobState) {
   };
 }
 
+/**
+ * A link's record as it is stored: a link with access parameters is kept only in its shortened
+ * form, so a signed link is never written to the browser's storage.
+ */
+export function storedSource(source: RemoteSource): StoredSource {
+  return {
+    type: 'url',
+    provider: source.provider,
+    url: source.redacted ? null : source.url,
+    displayUrl: source.displayUrl,
+    host: source.host,
+    redacted: source.redacted,
+    metadata: source.metadata,
+    importedAt: source.importedAt,
+    import: {
+      status: source.import.status,
+      receivedBytes: source.import.receivedBytes,
+      totalBytes: source.import.totalBytes,
+      error: source.import.error,
+      attempts: source.import.attempts,
+      autoTranscribe: source.import.autoTranscribe,
+      storage: source.import.storage,
+    },
+  };
+}
+
+/**
+ * A stored link's record, as it comes back after a reload. Nothing downloads on its own: an
+ * import that was under way is interrupted (the import manager then looks at what was stored),
+ * and media kept in memory is gone.
+ */
+export function restoredSource(stored: StoredSource): RemoteSource {
+  const unfinished = IMPORT_IN_PROGRESS.includes(stored.import.status);
+  return {
+    type: 'url',
+    provider: stored.provider,
+    url: stored.url,
+    displayUrl: stored.displayUrl,
+    host: stored.host,
+    redacted: stored.redacted,
+    metadata: stored.metadata,
+    importedAt: stored.importedAt,
+    import: {
+      ...createImportState(stored.import.autoTranscribe),
+      status: unfinished ? 'interrupted' : stored.import.status,
+      receivedBytes: stored.import.receivedBytes,
+      totalBytes: stored.import.totalBytes,
+      error: unfinished
+        ? describeImportError('interrupted', { pageClosed: true })
+        : stored.import.error,
+      attempts: stored.import.attempts,
+      storage: stored.import.storage === 'opfs' ? 'opfs' : null,
+    },
+  };
+}
+
+/** The stored record of a link whose media has not been inspected yet. */
+function importRecordOf(item: QueueItem, queueIndex: number): ImportRecord | null {
+  if (!item.source) return null;
+  const status = item.job.status;
+  return {
+    id: item.id,
+    queueIndex,
+    name: item.name,
+    kind: item.kind,
+    jobStatus: status === 'failed' || status === 'cancelled' ? status : 'waiting',
+    source: storedSource(item.source),
+    createdAt: item.addedAt,
+    updatedAt: Date.now(),
+  };
+}
+
 /** A new record for a file in the queue; null until the file has been inspected. */
 function newRecord(item: QueueItem, file: FileIdentity, queueIndex: number): JobRecord | null {
   if (item.probe.status !== 'ready') return null;
@@ -151,6 +230,7 @@ function newRecord(item: QueueItem, file: FileIdentity, queueIndex: number): Job
     createdAt: now,
     updatedAt: now,
     ...(item.fileHandle ? { fileHandle: item.fileHandle } : {}),
+    ...(item.source ? { source: storedSource(item.source) } : {}),
   };
 }
 
@@ -161,14 +241,40 @@ function neverStarted(record: JobRecord): boolean {
 
 /** Jobs this tab has stored as part of its queue, so it knows which ones it took out. */
 const synced = new Set<string>();
+/** The import records this tab last wrote, so an unchanged link is not written again. */
+const writtenImports = new Map<string, string>();
 let syncing: Promise<void> | null = null;
 let pendingSync: readonly QueueItem[] | null = null;
+
+/** What of a link's import is stored (its progress in bytes is not: the stored file says). */
+function sourceLayout(item: QueueItem): string {
+  const source = item.source;
+  if (!source) return '';
+  const state = source.import;
+  return [
+    item.job.status,
+    state.status,
+    state.storage,
+    state.error?.code,
+    source.displayUrl,
+    source.url === null,
+    source.metadata ? 'metadata' : '',
+    source.importedAt,
+  ].join(':');
+}
 
 /** Ids of inspected files in list order, and whether they wait: what the stored queue holds. */
 function queueLayout(items: readonly QueueItem[]): string {
   return items
-    .map((item) => `${item.id}:${item.probe.status}:${item.job.status === 'waiting'}`)
+    .map(
+      (item) =>
+        `${item.id}:${item.probe.status}:${item.job.status === 'waiting'}:${sourceLayout(item)}`,
+    )
     .join('\n');
+}
+
+function sameSource(a: StoredSource | undefined, b: StoredSource | undefined): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
 export const persistence = {
@@ -289,8 +395,11 @@ export const persistence = {
 
   async remove(itemId: string): Promise<void> {
     synced.delete(itemId);
+    writtenImports.delete(itemId);
     const db = await getDb();
-    if (db) await deleteJob(db, itemId).catch(() => undefined);
+    if (!db) return;
+    await deleteJob(db, itemId).catch(() => undefined);
+    await deleteImport(db, itemId).catch(() => undefined);
   },
 
   /** Deletes every stored job except those in `keep` (jobs open in a tab). */
@@ -298,11 +407,15 @@ export const persistence = {
     const db = await getDb();
     if (!db) return;
     if (keep.size === 0) {
+      writtenImports.clear();
       await clearHistory(db).catch(() => undefined);
       return;
     }
     for (const record of await loadJobs(db).catch(() => [])) {
       if (!keep.has(record.id)) await deleteJob(db, record.id).catch(() => undefined);
+    }
+    for (const record of await loadImports(db).catch(() => [])) {
+      if (!keep.has(record.id)) await deleteImport(db, record.id).catch(() => undefined);
     }
   },
 
@@ -330,12 +443,20 @@ export const persistence = {
     if (!db) return [];
     const claimed: string[] = [];
     try {
-      const candidates = (await loadJobs(db)).filter(
+      const jobs = (await loadJobs(db)).filter(
         (record) =>
           typeof record.queueIndex === 'number' ||
           (record.queueIndex === undefined &&
             ['queued', 'running', 'interrupted', 'paused'].includes(record.status)),
       );
+      const jobIds = new Set(jobs.map((record) => record.id));
+      // A link whose media had not been inspected when the page closed.
+      const imports = new Map(
+        (await loadImports(db))
+          .filter((record) => !jobIds.has(record.id))
+          .map((record) => [record.id, record]),
+      );
+      const candidates: { id: string }[] = [...jobs, ...imports.values()];
       // A page that is reloading lets go of its jobs a moment after this one starts.
       const results = await Promise.all(
         candidates.map((record) => claimJob(record.id, RELOAD_GRACE_MS)),
@@ -348,6 +469,16 @@ export const persistence = {
       await markInterruptedJobs(db, elsewhere);
       const restored: { item: QueueItem; order: number }[] = [];
       for (const [position, id] of claimed.entries()) {
+        if (imports.has(id)) {
+          const current = (await loadImports(db)).find((entry) => entry.id === id);
+          if (!current) {
+            releaseJob(id);
+            continue;
+          }
+          restored.push({ item: importRecordToItem(current), order: current.queueIndex });
+          synced.add(id);
+          continue;
+        }
         // Read again: the page that was reloading may have saved once more before letting go.
         const record = await loadJob(db, id);
         const inQueue = typeof record?.queueIndex === 'number';
@@ -370,35 +501,86 @@ export const persistence = {
   },
 };
 
+/** Writes a link's import record, unless it is what this tab last wrote. */
+async function writeImport(db: Db, record: ImportRecord): Promise<void> {
+  const signature = JSON.stringify({ ...record, updatedAt: 0 });
+  if (writtenImports.get(record.id) === signature) return;
+  await saveImport(db, record);
+  writtenImports.set(record.id, signature);
+}
+
+async function forgetImport(db: Db, itemId: string): Promise<void> {
+  if (!writtenImports.has(itemId)) return;
+  writtenImports.delete(itemId);
+  await deleteImport(db, itemId);
+}
+
 /** Writes the queue's membership and order (see `syncQueue`). */
 async function writeQueue(db: Db, items: readonly QueueItem[]): Promise<void> {
   const listed = new Map<string, number>();
   items.forEach((item, index) => {
-    if (item.probe.status === 'ready') listed.set(item.id, index);
+    // Links are stored from the start, before their media has arrived.
+    if (item.probe.status === 'ready' || item.source) listed.set(item.id, index);
   });
   for (const item of items) {
     const queueIndex = listed.get(item.id);
     if (queueIndex === undefined) continue;
     const known = await loadJob(db, item.id);
+    const source = item.source ? storedSource(item.source) : undefined;
     if (known) {
-      if (known.queueIndex !== queueIndex) {
-        await updateJob(db, item.id, (record) => ({ ...record, queueIndex }));
+      if (known.queueIndex !== queueIndex || (source && !sameSource(known.source, source))) {
+        await updateJob(db, item.id, (record) => ({
+          ...record,
+          queueIndex,
+          ...(source ? { source } : {}),
+        }));
       }
-    } else if (item.file) {
+      await forgetImport(db, item.id);
+    } else if (item.file && item.probe.status === 'ready') {
       const record = newRecord(item, await identifyFile(item.file), queueIndex);
       // The job may have started (and been stored) while its file was being identified.
       if (record) await upsertJob(db, record, (existing) => ({ ...existing, queueIndex }));
+      await forgetImport(db, item.id);
+    } else {
+      const record = importRecordOf(item, queueIndex);
+      if (record) await writeImport(db, record);
     }
     synced.add(item.id);
   }
   for (const id of [...synced]) {
     if (listed.has(id)) continue;
     synced.delete(id);
+    await forgetImport(db, id);
     const record = await loadJob(db, id);
     if (!record) continue;
     if (neverStarted(record)) await deleteJob(db, id);
     else await updateJob(db, id, (current) => ({ ...current, queueIndex: null }));
   }
+}
+
+/** Rebuilds a link whose media had not been inspected (its import is retried by the user). */
+export function importRecordToItem(record: ImportRecord): QueueItem {
+  const source = restoredSource(record.source);
+  const base = createJobState();
+  return {
+    id: record.id,
+    file: null,
+    name: record.name,
+    size: 0,
+    lastModified: record.createdAt,
+    mimeType: '',
+    kind: record.kind,
+    addedAt: record.createdAt,
+    probe: { status: 'pending' },
+    selectedTrackId: null,
+    recovered: true,
+    source,
+    job: {
+      ...base,
+      status: record.jobStatus,
+      error: record.jobStatus === 'failed' ? (source.import.error?.message ?? null) : null,
+    },
+  };
 }
 
 /** Rebuilds a queue item (without its file) from a stored job. */
@@ -433,6 +615,7 @@ export function recordToItem(
     probe: { status: 'ready', info: record.media },
     selectedTrackId: record.trackId,
     ...(record.fileHandle ? { fileHandle: record.fileHandle } : {}),
+    ...(record.source ? { source: restoredSource(record.source) } : {}),
     recovered: true,
     job: {
       ...base,

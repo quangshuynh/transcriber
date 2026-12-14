@@ -90,6 +90,10 @@ export const ExportPanel = memo(function ExportPanel({ item, completedItems }: E
   );
 
   const current = () => exportTranscript(itemDocument(item, original), format, options);
+  // An imported recording can be exported with its link (never with access parameters).
+  const showSourceLink =
+    item.source !== undefined &&
+    (format === 'md' ? settings.exportMetadata : format === 'txt' || format === 'json');
   const exportable =
     item.job.segments.length > 0 ||
     item.job.gaps.length > 0 ||
@@ -161,7 +165,7 @@ export const ExportPanel = memo(function ExportPanel({ item, completedItems }: E
         ) : null}
       </div>
 
-      {format === 'md' || format === 'txt' || hasEdits ? (
+      {format === 'md' || format === 'txt' || hasEdits || showSourceLink ? (
         <div className="export__checks">
           {format === 'md' ? (
             <label className="checkbox checkbox--inline">
@@ -187,6 +191,19 @@ export const ExportPanel = memo(function ExportPanel({ item, completedItems }: E
               <span>Timestamps</span>
             </label>
           ) : null}
+          {showSourceLink ? (
+            <label className="checkbox checkbox--inline">
+              <input
+                type="checkbox"
+                checked={settings.exportSourceUrl}
+                aria-describedby={item.source?.redacted ? 'export-source-hint' : undefined}
+                onChange={(event) =>
+                  updateSettings({ exportSourceUrl: event.currentTarget.checked })
+                }
+              />
+              <span>Source link</span>
+            </label>
+          ) : null}
           {hasEdits ? (
             <label className="checkbox checkbox--inline">
               <input
@@ -198,6 +215,12 @@ export const ExportPanel = memo(function ExportPanel({ item, completedItems }: E
             </label>
           ) : null}
         </div>
+      ) : null}
+
+      {showSourceLink && settings.exportSourceUrl && item.source?.redacted ? (
+        <p id="export-source-hint" className="field-hint export__hint">
+          Access tokens and signatures in the link are left out of exports.
+        </p>
       ) : null}
 
       {!document.complete ? (

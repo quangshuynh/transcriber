@@ -2,9 +2,10 @@
 
 Transcriber is a static website. Everything happens in the visitor's browser: reading the file,
 decoding its audio, running the speech recognition model, editing, and exporting. There is no
-server component, no account, and no analytics. The only network requests after the page loads are
-model downloads from the Hugging Face Hub, made once per model and then served from the browser's
-cache.
+server component, no account, and no analytics. After the page loads, the only network requests
+are model downloads from the Hugging Face Hub (made once per model and then served from the
+browser's cache) and, when the user imports from a link, the download of that file straight from
+the website it points to.
 
 ## Overview
 
@@ -26,6 +27,8 @@ cache.
   assembles the transcript.
 - **Media worker.** Inspects files and extracts audio. Each job gets its own worker, which is
   terminated when the job ends or is cancelled, so a stuck decoder can never hold up the page.
+- **Import worker.** Downloads media from links into the browser's private file system (see
+  [Importing from links](#importing-from-links)). It starts with the first import.
 - **Inference worker.** Loads the model once and keeps it between jobs. It falls back from the GPU
   to the CPU when WebGPU is missing, the GPU runs out of memory, or the device is lost. It handles
   one request at a time: a cancelled window can still be finishing, so the next one waits for it.
@@ -111,6 +114,81 @@ run, once enough has been measured.
 6. **Damaged data.** A packet that fails to decode is replaced by silence of the same length and
    reported; after 25 consecutive failures the rest of the file is recorded as a gap.
 
+## Importing from links
+
+`src/lib/import`, `src/services/import-manager.ts`, `src/services/import-backend.ts`,
+`src/workers/import.worker.ts`
+
+A link to a video or audio file can be imported instead of choosing a file. The file is
+downloaded by the browser straight from the website that hosts it, stored on the device, and then
+transcribed like any other file. Nothing goes through a server of Transcriber's (there is none)
+or a proxy.
+
+```text
+ Page                                       Import worker
+ ────────────────────────────────────       ──────────────────────────────────────────
+ Link field, batch box                      fetch: CORS, no cookies, no referrer
+   └ checked before any request              └ status, redirects, and type checked
+ Import manager (1–4 downloads at a time)    └ first bytes identify the format
+   └ queue item, media not yet arrived ◄──     └ each chunk written to the private file
+        progress in real byte counts               system before the next is read
+ Transcription queue ◄── stored file ──────  (or kept in memory, up to 1 GB)
+```
+
+- **Checked before anything is requested.** Links must use `https:`, except `http:` links to this
+  device (loopback), which browsers treat as secure, and any `http:` link while the page itself is
+  served over `http:` (as during development). Scripts, data, file, and blob links, links with a
+  user name or password, and malformed addresses are refused with an explanation. Links to this
+  device or the local network (`localhost`, loopback, private, link-local, and unique-local
+  addresses, `.local` names) are blocked unless the user allows them in Settings, so a pasted link
+  cannot point the browser at a router or printer. Where a redirect led is checked when the response
+  arrives (only `http:` or `https:`, never from `https:` down to `http:`, and no local addresses
+  unless allowed); the browser follows redirects itself, so it has sent that request by then, and
+  the response is refused.
+- **Video pages are recognized, not scraped.** Links to pages on YouTube (including Shorts),
+  X/Twitter, Instagram, TikTok, Facebook, Reddit, Vimeo, Twitch, and SoundCloud are explained as
+  pages rather than media files, and nothing is requested from those sites. Anything else is
+  treated as a possible direct link: the file extension is only a hint.
+- **Providers.** A link is handed to the first provider that handles its classification. The
+  only provider today downloads direct media links; others (such as a local companion app or a
+  browser extension) could be added to the registry in `src/lib/import/providers.ts`, and the
+  queue only ever receives the retrieved file.
+- **One request per attempt.** The download is a single `GET` with `credentials: 'omit'`,
+  `referrerPolicy: 'no-referrer'`, and `cache: 'no-store'`; there is no `HEAD` request, so hosts
+  that reject `HEAD` work. HTTP statuses are explained (sign-in required, access denied, not
+  found, expired, rate-limited, unavailable), and a signed link answered with 403 is reported as
+  expired. When the browser blocks a response, the page cannot know why, so the message lists the
+  likely causes (cross-origin restrictions, sign-in, an unavailable host) without claiming one.
+- **Identified by content.** The server's `Content-Type` is not trusted: the first bytes decide.
+  MP4, MOV, M4A, M4V, WebM, MKV, MP3, WAV, FLAC, Ogg, Opus, and AAC are recognized by their
+  signatures; web pages, error documents, images, and formats the browser cannot decode (such as
+  AVI) are explained instead of being stored. After the download the file goes through the same
+  inspection as a local file, which checks that its audio can actually be decoded.
+- **Bounded memory.** The response is read chunk by chunk, and each chunk is written to the
+  origin private file system through a synchronous access handle in the worker before the next
+  one is read, so memory use does not depend on the file's size. Browsers without that storage
+  keep the download in memory instead, limited to 1 GB, and the queue says so. `Content-Length`
+  is a hint: a download is complete when the stream ends, and one that ends before the announced
+  size is reported as cut short, never as finished.
+- **Resuming.** A download that stops keeps what it stored. Retrying asks for the rest with
+  `Range: bytes=N-`, starting 64 KiB before the end of the stored part in case the last write was
+  torn. The answer is accepted only if it starts where asked (shown by `Content-Range`, or by a
+  length that adds up to the size seen before) and the file is recognizably the same: the same
+  total size or the same `Last-Modified`, and neither differing. Otherwise, including when the
+  host hides those headers from the page, the download starts over. A stored part of 64 KiB or
+  less is downloaded again from the start.
+- **In the queue.** A link becomes an ordinary queue item whose file arrives later, with its own
+  statuses: Waiting to import, Connecting, Downloading, Validating media, then Waiting to
+  transcribe. The transcription queue skips items whose media has not arrived, so downloads run
+  alongside transcription and a failed import never holds up other files. The same link is not added
+  twice. Cancelling or removing an item stops its download and deletes what was stored. Stored media
+  of a finished transcript is kept for playback while editing, until a download needs the space or
+  the page is next opened; media kept in memory is released as soon as its transcript is finished.
+- **Links with access tokens.** Query parameters that look like signatures, tokens, keys, or
+  expiry times (for example `X-Amz-Signature`, `sig`, `token`, `Expires`) are removed from every
+  link that is shown, stored, or exported. The full link is kept only in memory while it is needed
+  to download.
+
 ## Recognizing speech
 
 `src/lib/jobs/runner.ts`, `src/engine/whisper-engine.ts`
@@ -179,11 +257,12 @@ pinned Hugging Face commit, so downloads never change underneath the app.
 
 With history enabled (the default), the queue and its progress are saved in IndexedDB:
 
-| Store       | Contents                                                                                           |
-| ----------- | -------------------------------------------------------------------------------------------------- |
-| `jobs`      | File identity, media details, settings, status, checkpoint (position, context), place in the queue |
-| `segments`  | Transcript segments, keyed by job, start time, and id                                              |
-| `documents` | The user's edits                                                                                   |
+| Store       | Contents                                                                                                                          |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `jobs`      | File identity, media details, settings, status, checkpoint (position, context), place in the queue, and for imports, their source |
+| `segments`  | Transcript segments, keyed by job, start time, and id                                                                             |
+| `documents` | The user's edits                                                                                                                  |
+| `imports`   | Links in the queue whose media has not arrived yet (waiting, downloading, or failed)                                              |
 
 - Every inspected file in the queue is stored with its place in the queue as soon as it is added;
   a file taken out of the queue leaves it (a file that never started is forgotten, and a
@@ -193,7 +272,9 @@ With history enabled (the default), the queue and its progress are saved in Inde
 - A finished file's final status is stored before the queue starts the next file.
 - Writes that change a stored job read and write it in one transaction, so saving the queue's
   order and a job's own progress never undo each other.
-- Media files are never stored.
+- Local media files are never stored. Media imported from a link is kept in the origin private
+  file system while it is in the queue (see below).
+- A link with access parameters is never stored: only its shortened form is.
 
 When the page is opened again, the queue is restored in order: completed and incomplete files with
 their transcripts, the file that was being transcribed as interrupted, and the files that were
@@ -211,6 +292,15 @@ job, or reopened from a remembered file handle if the user allowed that and the 
 grants access. A file is matched by name, size, and modification time and verified by size and a
 SHA-256 fingerprint of its first and last mebibyte before work resumes at the checkpoint. Files
 are never read without the user choosing them.
+
+Links are restored too. Nothing downloads on its own after a reload: a download that was under
+way comes back as interrupted and continues from the bytes actually stored when it is resumed.
+Media whose download had finished is attached again from the private file system, if it is still
+there and the same size, and inspected again before use; media that is gone (cleared by the
+browser, or kept only in memory) is explained and can be imported again. A link that had access
+parameters must be pasted again. Once the queue is restored, stored media nothing needs any more
+is deleted: that of finished transcripts and of items in no tab's queue, while media of a queue
+open in another tab is left alone.
 
 If storage fails (it is full, or the browser does not allow IndexedDB), the job is marked as not
 saved and the page says so, so a transcript that exists only in the page is never lost unnoticed;
@@ -230,17 +320,21 @@ rendered as text, never as HTML, with control and bidirectional-override charact
 
 ## Testing
 
-| Layer           | Location                       | What it covers                                                                                                |
-| --------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| Unit            | `src/**/*.test.ts(x)`          | Pure logic, components, storage, controller                                                                   |
-| Queue           | `src/services/*.test.ts`       | Scheduling, pause, stop, cancel, retry, reload recovery, duplicate and late worker messages (simulated model) |
-| Integration     | `tests/integration`            | Real decoding, the runner, the whole job pipeline                                                             |
-| Smoke tests     | `tests/smoke`                  | Real Whisper inference in Node, including a queue of three recordings                                         |
-| End-to-end      | `tests/e2e`, `tests/browser`   | Production build in Chromium with the real model and workers, including queues                                |
-| Long recordings | `tests/e2e/queue-long.spec.ts` | On request (`E2E_LONG_MEDIA`): a queue of long recordings with the real model                                 |
-| GPU             | `playwright.config.ts`         | On request (`E2E_GPU=1`): the queue tests on the GPU in the installed Chrome                                  |
-| Benchmark       | `bench`                        | Multi-hour recordings: memory, speed, completeness                                                            |
+| Layer           | Location                       | What it covers                                                                                                  |
+| --------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Unit            | `src/**/*.test.ts(x)`          | Pure logic, components, storage, controller                                                                     |
+| Queue           | `src/services/*.test.ts`       | Scheduling, pause, stop, cancel, retry, reload recovery, duplicate and late worker messages (simulated model)   |
+| Integration     | `tests/integration`            | Real decoding, the runner, the whole job pipeline                                                               |
+| Smoke tests     | `tests/smoke`                  | Real Whisper inference in Node, including a queue of three recordings                                           |
+| End-to-end      | `tests/e2e`, `tests/browser`   | Production build in Chromium with the real model and workers, including queues                                  |
+| URL imports     | `tests/e2e/url-import.spec.ts` | Imports from a local media server that misbehaves on request, with the real model; an hour-long import's memory |
+| Long recordings | `tests/e2e/queue-long.spec.ts` | On request (`E2E_LONG_MEDIA`): a queue of long recordings with the real model                                   |
+| GPU             | `playwright.config.ts`         | On request (`E2E_GPU=1`): the queue tests on the GPU in the installed Chrome                                    |
+| Benchmark       | `bench`                        | Multi-hour recordings: memory, speed, completeness                                                              |
 
 The queue tests that simulate the model (to make duplicate or late messages, failures, and reloads
 happen on cue) are separate from the end-to-end tests, which run the real model and are never
-mocked. See [benchmarks.md](benchmarks.md) for measured results.
+mocked. Import tests use scripted servers in unit tests (`tests/helpers/fake-fetch.ts`, with an
+in-memory private file system in `tests/helpers/opfs.ts`) and a real local HTTP server in the
+browser tests (`tests/e2e/support/media-server.mjs`); neither reaches the internet. See
+[benchmarks.md](benchmarks.md) for measured results.

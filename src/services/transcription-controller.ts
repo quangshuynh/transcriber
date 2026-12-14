@@ -182,6 +182,15 @@ export class TranscriptionController {
     this.pump();
   }
 
+  /**
+   * Starts the queue for media the user asked to import and transcribe. A queue the user paused
+   * or asked to stop is left that way: the media waits in line until the queue continues.
+   */
+  startIfIdle(): void {
+    if (useAppStore.getState().queue.status !== 'idle') return;
+    this.startQueue();
+  }
+
   /** Stops at the next window boundary of the current file; no other file starts. */
   pauseQueue(): void {
     if (!this.queueEvent('pause')) return;

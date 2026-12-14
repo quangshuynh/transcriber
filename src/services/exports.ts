@@ -1,4 +1,8 @@
-import { buildExportDocument, type ExportDocument } from '../lib/export/document';
+import {
+  buildExportDocument,
+  type ExportDocument,
+  type ExportOrigin,
+} from '../lib/export/document';
 import { zipTranscripts, type ExportFile, type ExportOptions } from '../lib/export';
 import { getPreset } from '../lib/models/registry';
 import type { JobProgress, JobState } from '../state/job';
@@ -6,7 +10,9 @@ import type { Settings } from '../state/settings';
 import type { QueueItem } from '../state/types';
 
 /** Everything an export is made from. The text still being decoded (`partial`) is not. */
-export type ExportSource = Pick<QueueItem, 'name' | 'probe'> & {
+export type ExportSource = Pick<QueueItem, 'name' | 'probe' | 'source'> & {
+  /** The media's size in bytes (0 when not known). */
+  size?: number;
   job: Pick<
     JobState,
     | 'segments'
@@ -20,6 +26,24 @@ export type ExportSource = Pick<QueueItem, 'name' | 'probe'> & {
     | 'finishedAt'
   > & { progress: Pick<JobProgress, 'processedSec' | 'totalSec'> };
 };
+
+/** Where an imported item's media came from, as exports may name it (never its full link). */
+export function itemOrigin(item: Pick<ExportSource, 'source' | 'size'>): ExportOrigin | null {
+  const source = item.source;
+  if (!source) return null;
+  const size = item.size !== undefined && item.size > 0 ? item.size : null;
+  return {
+    type: 'url',
+    url: source.displayUrl,
+    host: source.host,
+    redacted: source.redacted,
+    finalUrl: source.metadata?.finalDisplayUrl ?? null,
+    contentType: source.metadata?.contentType ?? null,
+    sizeBytes: size ?? source.metadata?.totalBytes ?? null,
+    container: source.metadata?.container ?? null,
+    importedAt: source.importedAt,
+  };
+}
 
 /** The canonical export document for a queue item, from its segments, edits, and gaps. */
 export function itemDocument(item: ExportSource, useOriginal = false): ExportDocument {
@@ -39,6 +63,7 @@ export function itemDocument(item: ExportSource, useOriginal = false): ExportDoc
     edits: job.edits,
     gaps: job.gaps,
     useOriginal,
+    origin: itemOrigin(item),
   });
 }
 
@@ -52,6 +77,7 @@ export function exportOptionsFrom(settings: Settings): ExportOptions {
       intervalSec: settings.timestampInterval,
     },
     textTimestamps: settings.textTimestamps,
+    includeSourceUrl: settings.exportSourceUrl,
   };
 }
 
