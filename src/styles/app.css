@@ -917,6 +917,12 @@
   .url-import__actions > .button {
     flex: 1 1 auto;
   }
+
+  /* Comfortable touch targets for the link field and its buttons. */
+  .url-import .button,
+  .url-import__input {
+    min-height: 2.75rem;
+  }
 }
 
 /* ---------- Definition lists ---------- */
@@ -1326,7 +1332,8 @@
   white-space: nowrap;
 }
 
-.queue-row__source:focus-visible .queue-row__url,
+/* Any focus, so tapping the link on a touch screen shows all of it too. */
+.queue-row__source:focus .queue-row__url,
 .queue-row__source:hover .queue-row__url {
   overflow: visible;
   white-space: normal;
