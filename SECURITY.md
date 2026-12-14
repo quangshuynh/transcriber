@@ -15,9 +15,20 @@ only the currently deployed version is supported.
 Transcriber runs entirely in the browser. Its security rests on these properties:
 
 - **No server and no uploads.** Media, audio, transcripts, and edits never leave the device. The
-  page makes no requests other than downloading the static site and the speech recognition model
-  files from the Hugging Face Hub. There is no telemetry, analytics, or third-party script, and the
+  page makes no requests other than downloading the static site, the speech recognition model
+  files from the Hugging Face Hub, and, when the user imports from a link, that file from the
+  website it points to. There is no telemetry, analytics, or third-party script, and the
   end-to-end tests fail if the page contacts any other host or sends data anywhere.
+- **Imports from links are constrained.** On the published site, links must use `https:`, except
+  links to this device (`localhost`, `127.0.0.1`). Script, data, file, and blob links and links with
+  credentials are refused. Links to this device or the local network are refused before anything is
+  requested unless the user allows them, so a pasted link cannot point the browser at devices on the
+  user's network; a download that a website redirects to such an address is refused when it arrives
+  (see the limitations below). Downloads send no cookies, saved sign-ins, or referrer, and go
+  directly to the host, never through a proxy. The content of a download is identified by its bytes
+  before it is stored, and inspected like a local file before it is used. Access tokens and
+  signatures are removed from every link that is shown, stored, logged, or exported, and a link that
+  carries them is never stored.
 - **Pinned downloads.** Every model file is requested at a fixed Hugging Face commit, and the
   ONNX Runtime version is pinned exactly. The WebAssembly runtime is served from the site itself,
   not from a CDN.
@@ -30,12 +41,21 @@ Transcriber runs entirely in the browser. Its security rests on these properties
   export escapes the syntax of its format (Markdown, WebVTT, SubRip) so transcript text cannot
   inject formatting, cues, or HTML into the files.
 - **Local data stays local and can be removed.** With history enabled, transcripts and progress
-  are stored in the browser's IndexedDB for crash recovery; media files are never stored. Saved
-  transcripts can be deleted individually or all at once in Settings, and history can be turned
-  off. Access to selected files is only remembered when the user turns that option on, and the
-  browser asks before the access is used again.
+  are stored in the browser's IndexedDB for crash recovery; local media files are never stored.
+  Media imported from a link is kept in the browser's origin private file system only while it is
+  in the queue: it is deleted when the item is removed or its import cancelled, and media of
+  finished transcripts is deleted the next time the page opens. Saved transcripts can be deleted
+  individually or all at once in Settings, and history can be turned off. Access to selected
+  files is only remembered when the user turns that option on, and the browser asks before the
+  access is used again.
 
 ## Known limitations
 
 - Model files are verified by HTTPS and the pinned commit, not by a checksum of their contents.
+- The website a link points to sees the download request and the user's IP address, as with any
+  download. Links to the local network are recognized by their address before anything is requested,
+  with two gaps: when a website redirects a download to a local address, the browser follows the
+  redirect itself, so it has already sent that request when the page sees where it led and refuses
+  the response; and a public host name that resolves to a private address cannot be detected by the
+  page. Some browsers add their own protections against websites reaching the local network.
 - Like any website, the integrity of the code depends on GitHub Pages and the repository.

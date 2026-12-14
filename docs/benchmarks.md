@@ -1,8 +1,9 @@
 # Benchmarks
 
 All numbers on this page were measured on one machine, on 30 November 2026, with the scripts in
-[`bench/`](../bench). They describe this machine and this material; speed varies with the
-hardware, the browser, and the recording.
+[`bench/`](../bench), except those in [Importing from links](#importing-from-links), which name
+their own machine. They describe this machine and this material; speed varies with the hardware, the
+browser, and the recording.
 
 | Machine |                                                                            |
 | ------- | -------------------------------------------------------------------------- |
@@ -141,6 +142,30 @@ Three files, 32 minutes of recordings, Whisper Tiny on the GPU (WebGPU, `E2E_GPU
 The gap between files is the time from the previous file being finalized (its transcript stored)
 to the next one starting.
 
+## Importing from links
+
+Measured on 13 December 2026 on a different machine from the rest of this page: an AMD Ryzen 9
+9950X with 32 GB of memory, Windows 11 (build 26300), in headless Chromium 159 (Playwright 1.65.1)
+with the production build served locally under `/transcriber/`.
+
+The browser test "imports an hour-long recording to storage without holding it in memory"
+(`tests/e2e/url-import.spec.ts`) imports a generated WAV recording (a quiet tone, 16 kHz mono,
+16-bit) from the local media server, which sends it at about 40 MB/s so that memory can be sampled
+while it downloads. About eight times a second it reads, through the Chrome DevTools Protocol, the
+memory that the page and the import worker retain after a garbage collection: the JavaScript heap,
+the embedder heap, and array buffer contents. The browser's own network and file buffers are not
+included. The test checks that the whole file ended up in the private file system, and fails if
+either peak reaches a tenth of the file's size.
+
+| Recording | File size | Import time | Page, peak (growth)     | Import worker, peak | Samples |
+| --------- | --------- | ----------- | ----------------------- | ------------------- | ------- |
+| 1 hour    | 115.2 MB  | 3.0 s       | 7.7–7.9 MB (1.6–1.8 MB) | 1.0–1.2 MB          | 25      |
+| 4 hours   | 460.8 MB  | 11.7 s      | 7.9 MB (1.8 MB)         | 1.3 MB              | 95      |
+
+The one-hour row covers three runs, the four-hour row one (`E2E_IMPORT_SECONDS=14400`). Four times
+as much data needed about the same memory: each chunk is written to the private file system before
+the next one is read.
+
 ## Timestamp accuracy across formats
 
 `tests/browser/timing.spec.ts` decodes the same speech clip from every supported format with the
@@ -171,6 +196,9 @@ python bench/compare-transcript.py .cache/long/tts-60m.txt tts-60m.json
 
 # Timestamp accuracy across formats
 npx playwright test --project=browser-modules
+
+# Memory while importing from a link (Chromium; set E2E_IMPORT_SECONDS for a longer recording)
+npx playwright test tests/e2e/url-import.spec.ts --project=desktop -g "hour-long"
 
 # A queue of long recordings (add E2E_GPU=1 to also run it on the GPU)
 node scripts/make-long-fixture.mjs --minutes 60

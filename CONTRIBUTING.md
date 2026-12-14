@@ -41,7 +41,10 @@ Run these before opening a pull request; CI runs the same commands.
 | `npm run bench:long`      | Multi-hour recording benchmark (see `docs/benchmarks.md`)    |
 
 The first end-to-end run needs Playwright's browser (`npm run test:e2e:install`) and downloads
-the Whisper Tiny files (about 40 MB) into `.cache/e2e-models`. Set `E2E_BROWSERS=all` to also
+the Whisper Tiny files (about 40 MB) into `.cache/e2e-models`. The URL import tests use a local
+media server (`tests/e2e/support/media-server.mjs`, on port 4321 or `MEDIA_SERVER_PORT`), which
+Playwright starts; it serves the committed fixtures and can misbehave on request (slow, broken
+off, without CORS, expired, redirected). Set `E2E_BROWSERS=all` to also
 run the tests in Firefox and WebKit (after `npx playwright install firefox webkit`).
 
 Two more end-to-end runs are available on request, because they need more than CI has:
@@ -50,6 +53,8 @@ Two more end-to-end runs are available on request, because they need more than C
   with the real model after a single click, and logs how long each took and how soon the next one
   started (`npx playwright test queue-long`). `node scripts/make-long-fixture.mjs` and
   `node bench/make-speech-recording.mjs` generate long test recordings.
+- `E2E_IMPORT_SECONDS=14400` makes the URL import memory test import a longer generated recording
+  (up to six hours) instead of one hour.
 - `E2E_GPU=1` runs the queue tests on the GPU in the installed Chrome with WebGPU, downloading the
   GPU variant of Whisper Tiny (about 62 MB) once.
 

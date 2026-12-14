@@ -4,6 +4,68 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - Unreleased
+
+Import video and audio from links: paste a direct link to a media file, and it is downloaded
+straight from the website that hosts it, transcribed on the device, and exported like any other
+file.
+
+### Added
+
+- **Import from URL**, next to Upload files: a link field with Paste from clipboard, Import, and
+  Import and transcribe, a short explanation of which links work, and validation with specific
+  messages before anything is requested.
+- **Import several links**, one per line: each line is checked on its own, repeated links are
+  skipped, lines that cannot be imported stay in the box with their line number and reason, and
+  the others join the queue in order. Several links pasted into the single field go to the list.
+- Media is identified by its contents, not its extension or reported type: MP4, MOV, M4V, MKV,
+  and WebM video, and MP3, WAV, M4A, AAC, FLAC, OGG, and Opus audio. Web pages, error pages, and
+  formats the browser cannot decode (such as AVI) are explained instead of being imported.
+- Links to pages on YouTube (including Shorts), X/Twitter, Instagram, TikTok, Facebook, Reddit,
+  Vimeo, Twitch, and SoundCloud are recognized and explained; they are not imported.
+- Downloads are streamed into the browser's private file system (origin private file system) as
+  they arrive, with memory use independent of the file's size; browsers without it keep imports
+  in memory, up to 1 GB, and the queue says so.
+- Progress in real bytes for each download and for a batch, or an indeterminate state when the
+  size is unknown. New statuses: Waiting to import, Connecting, Downloading, Validating media,
+  and Waiting to transcribe.
+- Imports join the existing transcription queue: they download while other files are
+  transcribed (1 to 4 at a time, set in Settings), Import and transcribe starts the queue, and a
+  failed import never holds up other files.
+- Cancel, retry, and resume for each import and for all imports at once. A download that broke off
+  continues with a range request where the website supports it, and only when it is verifiably
+  the same file; otherwise it starts over.
+- Replace link, for a link that expired, without removing the file from the queue.
+- Explanations for invalid links, unsupported pages, blocked downloads (without claiming to know
+  why the browser blocked one), sign-in required, access denied, not found, expired links,
+  unsupported formats, full storage, interrupted and truncated downloads, and media that is no
+  longer stored.
+- With history on, imports are kept across reloads: downloads that stopped can be resumed,
+  finished downloads are attached again from storage, and stored media nothing needs is cleaned
+  up.
+- Exports record where a transcript came from: the Markdown header's Source line, plain text, and
+  JSON (link, host, final address after redirects, type, size, and import time). Source link in
+  the export options leaves the link out.
+- Settings: downloads at a time, and Allow links to this device and the local network (off by
+  default).
+
+### Security
+
+- On the published site, links must use `https:` (plain `http:` only to this device). Script, data,
+  file, and blob links, and links with a user name or password, are refused.
+- Links to this device and the local network are refused by default, before anything is
+  requested; a download that a website redirects to such an address is refused when it arrives.
+- Downloads omit cookies and saved sign-ins and send no referrer.
+- Access tokens and signatures (such as `X-Amz-Signature`, `token`, or `Expires`) are removed from
+  every link that is shown, stored, logged, or exported, and links that carry them are never
+  stored.
+
+### Changed
+
+- The privacy explanation describes what an import sends to the website it comes from, and what
+  is stored on the device while it is in the queue.
+- Long links in the queue are cut short on screen and shown in full when focused or tapped.
+
 ## [1.1.0] - Unreleased
 
 Queue reliability: every queued file is transcribed in turn after a single click.
