@@ -285,6 +285,26 @@ describe('import worker handlers', () => {
     await running;
   });
 
+  it('opens a finished download again, but not one that is running or missing', async () => {
+    const { download, call, storage } = setup({
+      replies: [
+        mediaReply(MP4),
+        { ...mediaReply(MP4), chunks: chunked(MP4).slice(0, 1), hang: true },
+      ],
+    });
+    await download({ itemId: 'item_done' });
+    const opened = (await call('open', { itemId: 'item_done' })) as File;
+    expect(await contents(opened)).toEqual(MP4);
+
+    const running = download({ itemId: 'item_running' });
+    await until(() => (storage.stored('item_running')?.data.byteLength ?? 0) > 0);
+    expect(await call('open', { itemId: 'item_running' })).toBeNull();
+    expect(await call('open', { itemId: 'item_missing' })).toBeNull();
+    await expect(call('open', { itemId: '../escape' })).rejects.toThrow();
+    await call('cancel', { itemId: 'item_running' });
+    await running;
+  });
+
   it('refuses a second download of the same item at the same time', async () => {
     const { download, call, storage } = setup({
       replies: [{ ...mediaReply(MP4), chunks: chunked(MP4).slice(0, 1), hang: true }],

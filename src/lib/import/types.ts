@@ -109,6 +109,8 @@ export type ImportErrorCode =
   | 'too-large'
   /** A continued or repeated download is not the same recording as before. */
   | 'changed'
+  /** Imported media that is no longer stored (cleared by the browser, or kept only in memory). */
+  | 'media-missing'
   | 'cancelled'
   | 'unknown';
 

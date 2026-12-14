@@ -151,6 +151,8 @@ export interface ImportSummary {
   failed: number;
   /** Of those, the ones that still have a link to retry from. */
   retryable: number;
+  /** Of the retryable ones, downloads that stopped before they finished (interrupted). */
+  stopped: number;
   cancelled: number;
   /** Bytes received by the downloads still in progress. */
   receivedBytes: number;
@@ -167,6 +169,7 @@ export function summarizeImports(items: readonly QueueItem[]): ImportSummary {
     imported: 0,
     failed: 0,
     retryable: 0,
+    stopped: 0,
     cancelled: 0,
     receivedBytes: 0,
     totalBytes: 0,
@@ -193,7 +196,10 @@ export function summarizeImports(items: readonly QueueItem[]): ImportSummary {
       case 'failed':
       case 'interrupted':
         summary.failed += 1;
-        if (canRetryImport(item)) summary.retryable += 1;
+        if (canRetryImport(item)) {
+          summary.retryable += 1;
+          if (state.status === 'interrupted') summary.stopped += 1;
+        }
         break;
       case 'cancelled':
         summary.cancelled += 1;

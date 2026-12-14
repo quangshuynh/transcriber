@@ -83,6 +83,17 @@ export async function importDirectory(
   }
 }
 
+/** True when imports may be stored (their folder exists); checked from any thread. */
+export async function importFolderExists(): Promise<boolean> {
+  const root = await privateDirectory();
+  if (!root) return false;
+  try {
+    return (await importDirectory(root, false)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /** The stored media of a queue item, or null if there is none. */
 export async function readStoredImport(
   root: DirectoryHandleLike,

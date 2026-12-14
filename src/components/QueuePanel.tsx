@@ -461,8 +461,9 @@ function ImportProgress({
 }) {
   const pending = imports.queued + imports.active;
   if (pending === 0 && imports.retryable === 0) return null;
+  // Interrupted downloads continue where they stopped when they can; failed ones start over.
   const retryLabel =
-    imports.retryable === 1 ? 'Retry failed import' : `Retry ${imports.retryable} failed imports`;
+    imports.retryable === 1 ? 'Retry import' : `Retry ${imports.retryable} imports`;
   const buttons = (
     <div className="import-progress__actions">
       {pending > 0 ? (
@@ -480,14 +481,25 @@ function ImportProgress({
     </div>
   );
   if (pending === 0) {
+    const failed = imports.retryable - imports.stopped;
+    const text = [
+      imports.stopped === 0
+        ? ''
+        : imports.stopped === 1
+          ? '1 download stopped before it finished.'
+          : `${imports.stopped} downloads stopped before they finished.`,
+      failed === 0
+        ? ''
+        : failed === 1
+          ? '1 link could not be imported.'
+          : `${failed} links could not be imported.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
     return (
       <div className="import-progress" data-testid="import-progress">
         <p className="import-progress__text">
-          <span>
-            {imports.retryable === 1
-              ? '1 link could not be imported.'
-              : `${imports.retryable} links could not be imported.`}
-          </span>
+          <span>{text}</span>
         </p>
         {buttons}
       </div>

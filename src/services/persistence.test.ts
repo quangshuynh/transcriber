@@ -1,19 +1,24 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLocks } from '../../tests/helpers/locks';
+import { describeImportError } from '../lib/import/errors';
+import { createRemoteSource, type ImportState } from '../lib/import/types';
+import { checkMediaUrl } from '../lib/import/url';
 import type { MediaInfo } from '../lib/media/types';
-import type { JobRecord, StoredJobStatus } from '../lib/storage/db';
+import type { ImportRecord, JobRecord, StoredJobStatus } from '../lib/storage/db';
 import {
   clearHistory,
+  loadImports,
   loadJob,
   loadJobs,
   loadSegments,
+  saveImport,
   saveJob,
   saveWindow,
 } from '../lib/storage/jobs-repo';
 import { createJobState, type JobStatus } from '../state/job';
 import type { QueueItem } from '../state/types';
-import { getDb, persistence } from './persistence';
+import { getDb, persistence, storedSource } from './persistence';
 
 function stored(id: string, status: StoredJobStatus, extra: Partial<JobRecord> = {}): JobRecord {
   return {
@@ -86,6 +91,32 @@ function queued(id: string, status: JobStatus = 'waiting', extra: Partial<QueueI
   };
   return item;
 }
+
+/** A link in the queue, its import in the given state; with `arrived`, its media is inspected. */
+function link(
+  id: string,
+  url: string,
+  state: Partial<ImportState> = {},
+  arrived = false,
+): QueueItem {
+  const check = checkMediaUrl(url, { allowPrivateNetwork: false, pageProtocol: 'https:' });
+  if (!check.ok) throw new Error(check.error.message);
+  const source = createRemoteSource(check.descriptor, true);
+  const base = queued(id);
+  return {
+    ...base,
+    ...(arrived ? {} : { file: null, size: 0, probe: { status: 'pending' as const } }),
+    name: 'talk.mp4',
+    kind: 'video',
+    source: {
+      ...source,
+      ...(arrived ? { importedAt: 7 } : {}),
+      import: { ...source.import, ...state },
+    },
+  };
+}
+
+const SIGNED = 'https://bucket.example.com/talk.mp4?X-Amz-Signature=secret&X-Amz-Expires=600';
 
 let shared: ReturnType<typeof createLocks>;
 
@@ -245,6 +276,116 @@ describe('saving the queue', () => {
       status: 'running',
       processedSec: 30,
       queueIndex: 0,
+    });
+  });
+});
+
+describe('links in the saved queue', () => {
+  it('stores a link before its media arrives, but never a signed link', async () => {
+    await persistence.syncQueue([
+      link('signed-1', SIGNED, { status: 'downloading', receivedBytes: 1000 }),
+      link('plain-1', 'https://example.com/talk.mp4', { status: 'queued' }),
+    ]);
+    const db = await database();
+    const records = new Map((await loadImports(db)).map((record) => [record.id, record]));
+    expect(await loadJobs(db)).toHaveLength(0);
+    expect(records.get('signed-1')).toMatchObject({
+      queueIndex: 0,
+      name: 'talk.mp4',
+      jobStatus: 'waiting',
+      source: {
+        url: null,
+        displayUrl: 'https://bucket.example.com/talk.mp4',
+        redacted: true,
+        import: { status: 'downloading', autoTranscribe: true },
+      },
+    });
+    expect(JSON.stringify(records.get('signed-1'))).not.toContain('secret');
+    // A link without access parameters is kept, so its import can be retried after a reload.
+    expect(records.get('plain-1')?.source.url).toBe('https://example.com/talk.mp4');
+  });
+
+  it('keeps where imported media came from with its transcript', async () => {
+    await persistence.syncQueue([link('arrived-1', SIGNED, { status: 'ready' }, true)]);
+    const db = await database();
+    expect(await loadImports(db)).toHaveLength(0);
+    expect((await loadJob(db, 'arrived-1'))?.source).toMatchObject({
+      url: null,
+      displayUrl: 'https://bucket.example.com/talk.mp4',
+      importedAt: 7,
+      import: { status: 'ready' },
+    });
+  });
+
+  it('moves a link from the imports to the jobs once its media is inspected', async () => {
+    const waiting = link('moving-1', 'https://example.com/talk.mp4', { status: 'downloading' });
+    await persistence.syncQueue([waiting]);
+    const db = await database();
+    expect(await loadImports(db)).toHaveLength(1);
+    await persistence.syncQueue([link('moving-1', 'https://example.com/talk.mp4', {}, true)]);
+    expect(await loadImports(db)).toHaveLength(0);
+    expect(await loadJob(db, 'moving-1')).toMatchObject({ queueIndex: 0, status: 'waiting' });
+  });
+
+  it('forgets a link taken out of the queue before its media arrived', async () => {
+    await persistence.syncQueue([link('gone-1', 'https://example.com/talk.mp4')]);
+    await persistence.syncQueue([]);
+    expect(await loadImports(await database())).toHaveLength(0);
+  });
+
+  it('restores links in their place, with downloads under way interrupted', async () => {
+    const db = await database();
+    await saveJob(db, stored('local', 'waiting', { queueIndex: 0, processedSec: 0 }));
+    const downloading = link('restored-1', SIGNED, { status: 'downloading', receivedBytes: 500 });
+    const failed = link('restored-2', 'https://example.com/missing.mp4', {
+      status: 'failed',
+      error: describeImportError('not-found', { status: 404 }),
+    });
+    const record = (item: QueueItem, queueIndex: number, jobStatus: ImportRecord['jobStatus']) => ({
+      id: item.id,
+      queueIndex,
+      name: item.name,
+      kind: item.kind,
+      jobStatus,
+      source: storedSource(item.source!),
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await saveImport(db, record(failed, 2, 'failed'));
+    await saveImport(db, record(downloading, 1, 'waiting'));
+
+    const restored = await persistence.restoreQueue();
+    expect(restored.map((item) => item.id)).toEqual(['local', 'restored-1', 'restored-2']);
+    const [, first, second] = restored;
+    expect(first).toMatchObject({
+      file: null,
+      probe: { status: 'pending' },
+      job: { status: 'waiting' },
+      source: {
+        url: null,
+        displayUrl: 'https://bucket.example.com/talk.mp4',
+        import: { status: 'interrupted', autoTranscribe: true, storage: null },
+      },
+    });
+    expect(first?.source?.import.error?.message).toBe('The import stopped when the page closed.');
+    expect(second).toMatchObject({
+      job: { status: 'failed', error: expect.stringContaining('Nothing was found') },
+      source: { url: 'https://example.com/missing.mp4', import: { status: 'failed' } },
+    });
+  });
+
+  it('restores the source of an imported transcript', async () => {
+    const db = await database();
+    const item = link('restored-3', 'https://example.com/talk.mp4', { status: 'ready' }, true);
+    await saveJob(
+      db,
+      stored('restored-3', 'completed', { queueIndex: 0, source: storedSource(item.source!) }),
+    );
+    const [restored] = await persistence.restoreQueue();
+    expect(restored?.source).toMatchObject({
+      url: 'https://example.com/talk.mp4',
+      displayUrl: 'https://example.com/talk.mp4',
+      import: { status: 'ready' },
     });
   });
 });

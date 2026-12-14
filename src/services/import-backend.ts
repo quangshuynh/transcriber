@@ -26,6 +26,15 @@ export interface ImportBackend {
   /** Stops a download if one runs, then deletes what is stored for the item. */
   remove(itemId: string): Promise<void>;
   list(): Promise<StoredImport[]>;
+  /** The stored media of a finished download, or null when none is stored. */
+  open(itemId: string): Promise<File | null>;
+}
+
+function parseOpened(value: unknown, itemId: string): File | null {
+  if (value instanceof File) return value;
+  if (value instanceof Blob) return new File([value], itemId);
+  if (value === null) return null;
+  throw new Error('The import worker returned an unexpected file.');
 }
 
 export function createImportWorker(): Worker {
@@ -160,6 +169,8 @@ export function createWorkerImportBackend(
     },
     list: async () =>
       parseStoredImports(await worker().request('list', null, { timeoutMs: 30_000 })),
+    open: async (itemId) =>
+      parseOpened(await worker().request('open', { itemId }, { timeoutMs: 30_000 }), itemId),
   };
 }
 
@@ -188,5 +199,6 @@ export function createLocalImportBackend(handlers: Record<string, Handler>): Imp
       await call('remove', { itemId });
     },
     list: async () => parseStoredImports(await call('list', null)),
+    open: async (itemId) => parseOpened(await call('open', { itemId }), itemId),
   };
 }

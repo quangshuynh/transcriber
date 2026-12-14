@@ -7,6 +7,7 @@ import {
   MEMORY_IMPORT_LIMIT,
   importDirectory,
   listStoredImports,
+  readStoredImport,
   removeStoredImport,
   syncHandleSink,
   type DirectoryHandleLike,
@@ -24,7 +25,8 @@ import type { ImportErrorInfo, ImportProgress, RemoteMediaMetadata } from './typ
  *   emits `response` and throttled `progress` events while it runs.
  * - `cancel` / `remove`: stop a download and answer once its file is closed; `remove` then
  *   deletes what was stored.
- * - `list`: stored downloads, for cleanup. `capabilities`: whether downloads go to disk.
+ * - `list`: stored downloads, for cleanup. `open`: a finished download's stored file, to attach
+ *   it again after a reload. `capabilities`: whether downloads go to disk.
  */
 
 export interface DownloadJob {
@@ -331,6 +333,13 @@ export function createImportHandlers(deps: ImportHandlerDeps): Record<string, Ha
       const root = await deps.getDirectory();
       const removed = root ? await removeStoredImport(root, itemId) : false;
       return { removed };
+    },
+    /** The stored media of an item whose download finished, or null if none is stored. */
+    open: async (payload): Promise<File | null> => {
+      const itemId = parseItemId(payload);
+      if (active.has(itemId)) return null;
+      const root = await deps.getDirectory();
+      return root ? readStoredImport(root, itemId) : null;
     },
     list: async (): Promise<StoredImport[]> => {
       const root = await deps.getDirectory();

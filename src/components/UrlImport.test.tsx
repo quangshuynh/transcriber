@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { MediaSourceDescriptor } from '../lib/import/types';
@@ -125,7 +125,8 @@ describe('UrlImport', () => {
     await navigator.clipboard.writeText('\n  https://www.tiktok.com/@someone/video/123  \n');
     await user.click(screen.getByRole('button', { name: 'Paste from clipboard' }));
 
-    expect(input).toHaveValue('https://www.tiktok.com/@someone/video/123');
+    // Reading the clipboard takes a moment: the link arrives after the click.
+    await waitFor(() => expect(input).toHaveValue('https://www.tiktok.com/@someone/video/123'));
     expect(input).toHaveFocus();
     expect(screen.getByRole('alert')).toHaveTextContent('This is a TikTok video page');
     expect(onImport).not.toHaveBeenCalled();

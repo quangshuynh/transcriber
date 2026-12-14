@@ -3,9 +3,60 @@ import type { TranscriptGap, TranscriptSegment } from '../transcript/types';
 import type { MediaInfo } from '../media/types';
 import type { InferenceDevice, ModelId } from '../models/registry';
 import type { DevicePreference } from '../models/recommend';
+import type {
+  ImportErrorInfo,
+  ImportProviderId,
+  ImportStatus,
+  RemoteMediaMetadata,
+} from '../import/types';
 
 export const DB_NAME = 'transcriber';
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
+
+/**
+ * Where an imported recording came from, as it is kept in the browser. A link with access
+ * parameters (a signed link) is never stored: only its shortened form is, and it has to be pasted
+ * again to download after a reload.
+ */
+export interface StoredSource {
+  type: 'url';
+  provider: ImportProviderId;
+  /** The link to download from; null when it had parameters that were removed for display. */
+  url: string | null;
+  displayUrl: string;
+  host: string;
+  redacted: boolean;
+  metadata: RemoteMediaMetadata | null;
+  importedAt: number | null;
+  import: {
+    status: ImportStatus;
+    /** Bytes received when it was saved (the stored file says how much is really there). */
+    receivedBytes: number;
+    totalBytes: number | null;
+    error: ImportErrorInfo | null;
+    attempts: number;
+    autoTranscribe: boolean;
+    storage: 'opfs' | 'memory' | null;
+  };
+}
+
+/**
+ * A link in the queue whose media has not been inspected yet (still to download, downloading, or
+ * failed): restored after a reload like the jobs in the queue. Once its media is inspected, the
+ * item is stored as a job (with its source) instead.
+ */
+export interface ImportRecord {
+  id: string;
+  /** Position in the queue of the tab that has it open. */
+  queueIndex: number;
+  name: string;
+  kind: 'video' | 'audio' | 'unknown';
+  /** The job's status: waiting, or failed or cancelled with its import. */
+  jobStatus: 'waiting' | 'failed' | 'cancelled';
+  source: StoredSource;
+  createdAt: number;
+  updatedAt: number;
+}
 
 /** Identity of the original file, used to check that a reselected file is the same one. */
 export interface FileIdentity {
@@ -75,6 +126,8 @@ export interface JobRecord {
   completedAt: number | null;
   /** Persistent handle to the file (File System Access API), only when the user allowed it. */
   fileHandle?: FileSystemFileHandle;
+  /** Where the media came from, for media imported from a link (absent for local files). */
+  source?: StoredSource;
 }
 
 export interface SegmentRecord extends TranscriptSegment {
@@ -104,6 +157,10 @@ export interface TranscriberDb extends DBSchema {
     key: string;
     value: DocumentRecord;
   };
+  imports: {
+    key: string;
+    value: ImportRecord;
+  };
 }
 
 export type Db = IDBPDatabase<TranscriberDb>;
@@ -123,6 +180,10 @@ export function openTranscriberDb(name = DB_NAME, onVersionChange?: () => void):
       if (oldVersion < 2) {
         // Version 2: transcript edits are stored separately so the original text is kept.
         db.createObjectStore('documents', { keyPath: 'jobId' });
+      }
+      if (oldVersion < 3) {
+        // Version 3: links in the queue whose media has not arrived yet.
+        db.createObjectStore('imports', { keyPath: 'id' });
       }
     },
     blocking(_currentVersion, _blockedVersion, event) {

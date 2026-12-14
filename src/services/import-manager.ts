@@ -13,6 +13,7 @@ import {
   type RemoteSource,
 } from '../lib/import/types';
 import type { ResumeInfo } from '../lib/import/retrieve';
+import { importFolderExists } from '../lib/import/storage';
 import { tryTransition } from '../lib/jobs/state-machine';
 import { sanitizeDisplayName } from '../lib/text/sanitize';
 import type { JobState } from '../state/job';
@@ -21,6 +22,7 @@ import { IMPORT_CONCURRENCY_CHOICES } from '../state/settings';
 import { useAppStore, type AddRemoteSummary } from '../state/store';
 import type { QueueItem } from '../state/types';
 import { createWorkerImportBackend, type ImportBackend } from './import-backend';
+import { jobsOpenElsewhere } from './job-locks';
 import { transcriptionController } from './transcription-controller';
 
 /** What the import manager needs from the transcription queue. */
@@ -35,6 +37,11 @@ export interface ImportManagerOptions {
   queue: QueueControl;
   /** Creates the download backend on first use (by default, the import worker). */
   createBackend?: () => ImportBackend;
+  /**
+   * Whether anything may be stored from an earlier visit, checked before the backend is started
+   * just to look (by default, whether the imports folder exists).
+   */
+  storedMediaMayExist?: () => Promise<boolean>;
 }
 
 function findItem(itemId: string): QueueItem | undefined {
@@ -89,13 +96,17 @@ function clampConcurrency(value: number): number {
 export class ImportManager {
   private readonly queue: QueueControl;
   private readonly createBackend: () => ImportBackend;
+  private readonly storedMediaMayExist: () => Promise<boolean>;
   private backendInstance: ImportBackend | null = null;
   /** Downloads in progress, by item. */
   private readonly running = new Map<string, Promise<void>>();
+  /** Items whose stored media is being attached again after a reload (not announced). */
+  private readonly reattaching = new Set<string>();
 
   constructor(options: ImportManagerOptions) {
     this.queue = options.queue;
     this.createBackend = options.createBackend ?? (() => createWorkerImportBackend());
+    this.storedMediaMayExist = options.storedMediaMayExist ?? importFolderExists;
   }
 
   private backend(): ImportBackend {
@@ -239,6 +250,124 @@ export class ImportManager {
         : current,
     );
     return this.retry(itemId);
+  }
+
+  /**
+   * Runs once the queue has been restored after a reload. Media that is still stored is
+   * attached again (when it is the same size as before), media that is gone is explained, a
+   * download that stopped part-way keeps what it stored to continue from, and stored media that
+   * nothing needs any more is deleted: that of finished transcripts (kept only for playback
+   * while the page was open), and that of items no tab has in its queue.
+   */
+  async recover(): Promise<void> {
+    const hasLinks = useAppStore.getState().items.some((item) => item.source !== undefined);
+    if (!hasLinks && !(await this.storedMediaMayExist().catch(() => false))) return;
+    let stored: Map<string, number>;
+    try {
+      stored = new Map((await this.backend().list()).map((entry) => [entry.itemId, entry.size]));
+    } catch {
+      return;
+    }
+    for (const item of useAppStore.getState().items) {
+      const source = item.source;
+      if (!source || item.file !== null || isImporting(item) || this.running.has(item.id)) {
+        continue;
+      }
+      const size = stored.get(item.id) ?? 0;
+      if (item.job.status === 'completed' || source.import.status === 'cancelled') {
+        // Not needed: a finished transcript, or a download that was cancelled (it starts over).
+        if (size > 0 || source.import.storage !== null) {
+          await this.dropMedia(
+            item.id,
+            source.import.status === 'cancelled' ? { receivedBytes: 0 } : {},
+          );
+        }
+        continue;
+      }
+      if (source.import.status === 'ready') {
+        await this.reattach(item, size);
+        continue;
+      }
+      // A download that did not finish: what is really stored is what it can continue from.
+      this.updateImport(item.id, (state) => ({
+        ...state,
+        receivedBytes: size,
+        storage: size > 0 ? 'opfs' : null,
+        error:
+          state.error?.code === 'interrupted'
+            ? describeImportError('interrupted', {
+                pageClosed: true,
+                receivedBytes: size,
+                resumable: size > RESUME_OVERLAP,
+              })
+            : state.error,
+      }));
+    }
+    // Stored media of items that are in no queue: removed while the page was closed, or kept
+    // from a visit whose queue was not saved.
+    const needed = new Set(useAppStore.getState().items.map((item) => item.id));
+    const elsewhere = await jobsOpenElsewhere();
+    for (const itemId of stored.keys()) {
+      if (needed.has(itemId) || elsewhere.has(itemId)) continue;
+      await this.backend()
+        .remove(itemId)
+        .catch(() => undefined);
+    }
+  }
+
+  /** Attaches the stored media of a restored link whose download had finished. */
+  private async reattach(item: QueueItem, storedSize: number): Promise<void> {
+    const source = item.source;
+    if (!source) return;
+    const file =
+      storedSize > 0
+        ? await this.backend()
+            .open(item.id)
+            .catch(() => null)
+        : null;
+    // The size it had when it was imported: anything else is not the same media.
+    const expected = item.size > 0 ? item.size : (source.metadata?.totalBytes ?? null);
+    if (!file || (expected !== null && file.size !== expected)) {
+      if (storedSize > 0) {
+        await this.backend()
+          .remove(item.id)
+          .catch(() => undefined);
+      }
+      this.updateImport(item.id, (state) => ({
+        ...state,
+        status: 'failed',
+        receivedBytes: 0,
+        storage: null,
+        error: describeImportError('media-missing', { storage: source.import.storage }),
+      }));
+      return;
+    }
+    this.reattaching.add(item.id);
+    useAppStore.getState().updateItem(item.id, (latest) =>
+      latest.source
+        ? {
+            ...latest,
+            file: new File([file], latest.name, {
+              type: latest.mimeType || mediaType(latest.source.metadata?.contentType ?? null),
+              lastModified: latest.lastModified,
+            }),
+            size: file.size,
+            // Inspected again before it is used, like any media that arrives.
+            probe: { status: 'pending' },
+            source: {
+              ...latest.source,
+              import: {
+                ...latest.source.import,
+                status: 'validating',
+                receivedBytes: file.size,
+                totalBytes: file.size,
+                storage: 'opfs',
+                error: null,
+              },
+            },
+          }
+        : latest,
+    );
   }
 
   /** Starts queued downloads, in queue order, up to the concurrency setting. */
@@ -547,9 +676,12 @@ export class ImportManager {
 
   private ready(itemId: string): void {
     const item = findItem(itemId);
+    const reattached = this.reattaching.delete(itemId);
     if (item?.source?.import.status !== 'validating') return;
     this.updateImport(itemId, (state) => ({ ...state, status: 'ready' }));
-    if (item.probe.status === 'ready') announce(`${sanitizeDisplayName(item.name)}: imported.`);
+    if (item.probe.status === 'ready' && !reattached) {
+      announce(`${sanitizeDisplayName(item.name)}: imported.`);
+    }
   }
 }
 

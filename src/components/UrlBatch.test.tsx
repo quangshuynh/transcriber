@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { MediaSourceDescriptor } from '../lib/import/types';
@@ -133,9 +133,12 @@ describe('importing several links', () => {
     await navigator.clipboard.writeText('https://example.com/a.mp4\nhttps://example.com/b.mp4\n');
     await user.click(screen.getByRole('button', { name: 'Paste from clipboard' }));
 
+    // Reading the clipboard takes a moment: the links arrive after the click.
     const box = screen.getByRole('textbox', { name: 'Links, one per line' });
+    await waitFor(() =>
+      expect(box).toHaveValue('https://example.com/a.mp4\nhttps://example.com/b.mp4'),
+    );
     expect(box).toBeVisible();
-    expect(box).toHaveValue('https://example.com/a.mp4\nhttps://example.com/b.mp4');
     expect(screen.getByRole('textbox', { name: 'Link to a video or audio file' })).toHaveValue('');
   });
 

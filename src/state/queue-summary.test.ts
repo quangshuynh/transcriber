@@ -246,6 +246,7 @@ describe('summarizeImports', () => {
       imported: 1,
       failed: 2,
       retryable: 2,
+      stopped: 1,
       cancelled: 1,
       receivedBytes: 60,
       totalBytes: 150,

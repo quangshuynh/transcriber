@@ -18,6 +18,10 @@ export interface ImportErrorContext {
   scheme?: string;
   /** Whether the bytes received so far are kept, so a retry continues from them. */
   resumable?: boolean;
+  /** The import stopped because the page was closed or reloaded. */
+  pageClosed?: boolean;
+  /** Where media that is gone was kept. */
+  storage?: 'opfs' | 'memory' | null;
 }
 
 const UPLOAD_INSTEAD = 'You can download the file yourself and add it with Upload files instead.';
@@ -175,6 +179,18 @@ export function describeImportError(
         retryable: false,
       });
     case 'interrupted':
+      if (context.pageClosed) {
+        return withStatus({
+          message:
+            (context.receivedBytes ?? 0) > 0
+              ? `The import stopped when the page closed, after ${received}.`
+              : 'The import stopped when the page closed.',
+          hint: context.resumable
+            ? 'Resume the download to continue from where it stopped.'
+            : 'Retry the import to download it again.',
+          retryable: true,
+        });
+      }
       return withStatus({
         message: `The download was interrupted after ${received}.`,
         hint: context.resumable
@@ -199,6 +215,15 @@ export function describeImportError(
               )}, and about ${formatBytes(context.availableBytes)} is available.`
             : 'There is not enough browser storage to save this media.',
         hint: 'Free up space (remove finished items, or downloaded models in Settings) and retry, or upload the file instead.',
+        retryable: true,
+      });
+    case 'media-missing':
+      return withStatus({
+        message:
+          context.storage === 'memory'
+            ? 'The imported media was kept only in memory, which is cleared when the page closes.'
+            : 'The imported media is no longer stored in this browser. The browser may have cleared it to free up space.',
+        hint: 'Import it again from its link.',
         retryable: true,
       });
     case 'storage-unavailable':

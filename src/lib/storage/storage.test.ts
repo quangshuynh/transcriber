@@ -9,6 +9,7 @@ import {
   clearHistory,
   deleteJob,
   loadEdits,
+  loadImports,
   loadJob,
   loadJobs,
   loadSegments,
@@ -61,7 +62,7 @@ beforeEach(async () => {
 
 describe('job storage', () => {
   it('creates the schema and round-trips a job', async () => {
-    expect([...db.objectStoreNames].sort()).toEqual(['documents', 'jobs', 'segments']);
+    expect([...db.objectStoreNames].sort()).toEqual(['documents', 'imports', 'jobs', 'segments']);
     await saveJob(db, record('a'));
     expect((await loadJob(db, 'a'))?.file.name).toBe('a.mp4');
   });
@@ -162,7 +163,7 @@ describe('file identity', () => {
 });
 
 describe('schema migration', () => {
-  it('upgrades a version 1 database to version 2 without losing data', async () => {
+  it('upgrades a version 1 database to the current version without losing data', async () => {
     const name = `migration-${++counter}`;
     // A database as created by the first released schema (jobs and segments only).
     const v1 = await openDB(name, 1, {
@@ -177,9 +178,35 @@ describe('schema migration', () => {
     v1.close();
 
     const upgraded = await openTranscriberDb(name);
-    expect([...upgraded.objectStoreNames].sort()).toEqual(['documents', 'jobs', 'segments']);
+    expect([...upgraded.objectStoreNames].sort()).toEqual([
+      'documents',
+      'imports',
+      'jobs',
+      'segments',
+    ]);
     expect((await loadJob(upgraded, 'old'))?.file.name).toBe('old.mp4');
     expect((await loadSegments(upgraded, 'old')).map((segment) => segment.text)).toEqual(['kept']);
+    upgraded.close();
+  });
+
+  it('adds the store for links to a version 2 database, keeping its edits', async () => {
+    const name = `migration-${++counter}`;
+    const v2 = await openDB(name, 2, {
+      upgrade(database) {
+        const jobs = database.createObjectStore('jobs', { keyPath: 'id' });
+        jobs.createIndex('byUpdated', 'updatedAt');
+        database.createObjectStore('segments', { keyPath: ['jobId', 'start', 'id'] });
+        database.createObjectStore('documents', { keyPath: 'jobId' });
+      },
+    });
+    await v2.put('jobs', record('old'));
+    await v2.put('documents', { jobId: 'old', edits: { s0: 'edited' }, updatedAt: 1 });
+    v2.close();
+
+    const upgraded = await openTranscriberDb(name);
+    expect(upgraded.objectStoreNames.contains('imports')).toBe(true);
+    expect(await loadEdits(upgraded, 'old')).toEqual({ s0: 'edited' });
+    expect(await loadImports(upgraded)).toEqual([]);
     upgraded.close();
   });
 });

@@ -2,18 +2,24 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chunked, fakeServer, mediaReply, type Step } from '../../tests/helpers/fake-fetch';
 import { fixturePath } from '../../tests/helpers/fixtures';
+import { createLocks } from '../../tests/helpers/locks';
 import { createFakeStorage, type FakeStorage } from '../../tests/helpers/opfs';
 import type { EngineWindowResult } from '../engine/whisper-engine';
 import type { ReadResult } from '../lib/audio/extraction';
 import type { Capabilities } from '../lib/gpu/capabilities';
 import { createImportHandlers } from '../lib/import/download-handlers';
-import type { ImportStatus, MediaSourceDescriptor } from '../lib/import/types';
+import type {
+  ImportState,
+  ImportStatus,
+  MediaSourceDescriptor,
+  RemoteMediaMetadata,
+} from '../lib/import/types';
 import { checkMediaUrl } from '../lib/import/url';
 import type { MediaInfo } from '../lib/media/types';
 import { createJobState, type JobStatus } from '../state/job';
 import { INITIAL_QUEUE_STATE } from '../state/queue';
 import { DEFAULT_SETTINGS } from '../state/settings';
-import { useAppStore } from '../state/store';
+import { createRemoteItem, useAppStore } from '../state/store';
 import type { QueueItem } from '../state/types';
 import { createLocalImportBackend } from './import-backend';
 
@@ -663,5 +669,168 @@ describe('URL imports in the transcription queue', () => {
     expect(find(id).probe.status).toBe('failed');
     await waitFor(() => queueStatus() === 'idle');
     expect(engine.transcribe).not.toHaveBeenCalled();
+  });
+});
+
+describe('imports after a reload', () => {
+  const METADATA: RemoteMediaMetadata = {
+    filename: 'a.mp4',
+    contentType: 'video/mp4',
+    totalBytes: MP4.byteLength,
+    lastModified: null,
+    finalDisplayUrl: null,
+    container: 'mp4',
+  };
+
+  /** A link as the saved queue gives it back after a reload: nothing attached yet. */
+  function restoredLink(id: string, state: Partial<ImportState>, extra: Partial<QueueItem> = {}) {
+    const item = createRemoteItem(link(`https://media.example.com/${id}.mp4`), false);
+    const restored: QueueItem = {
+      ...item,
+      id,
+      name: `${id}.mp4`,
+      recovered: true,
+      ...extra,
+      source: {
+        ...item.source!,
+        metadata: METADATA,
+        importedAt: 1,
+        import: { ...item.source!.import, ...state },
+      },
+    };
+    useAppStore.setState({ items: [...useAppStore.getState().items, restored] });
+    return id;
+  }
+
+  async function storeFile(itemId: string, bytes: Uint8Array) {
+    const folder = await storage.root.getDirectoryHandle('transcriber-imports', { create: true });
+    const file = await folder.getFileHandle(itemId, { create: true });
+    file.data = bytes.slice();
+  }
+
+  it('attaches stored media again and checks it before it is used', async () => {
+    const { manager } = setup();
+    const id = restoredLink(
+      'stored',
+      { status: 'ready', storage: 'opfs', receivedBytes: MP4.byteLength },
+      { size: MP4.byteLength, probe: { status: 'ready', info: info() } },
+    );
+    await storeFile(id, MP4);
+    const statuses: ImportStatus[] = [];
+    disconnects.push(
+      useAppStore.subscribe((state) => {
+        const status = state.items.find((item) => item.id === id)?.source?.import.status;
+        if (status && statuses.at(-1) !== status) statuses.push(status);
+      }),
+    );
+
+    await manager.recover();
+    await waitFor(() => importStatus(id) === 'ready' && find(id).probe.status === 'ready');
+    expect(statuses).toEqual(['validating', 'ready']);
+    expect(new Uint8Array(await find(id).file!.arrayBuffer())).toEqual(MP4);
+    expect(find(id).file!.name).toBe('stored.mp4');
+    // Nothing was downloaded again.
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it('explains media that is no longer stored, and imports it again on retry', async () => {
+    const { manager } = setup(mediaReply(MP4));
+    const kept = restoredLink('memory', { status: 'ready', storage: null });
+    const changed = restoredLink(
+      'changed',
+      { status: 'ready', storage: 'opfs' },
+      { size: MP4.byteLength },
+    );
+    // Not the same media as before: it is not used.
+    await storeFile(changed, MP4.slice(0, 1000));
+
+    await manager.recover();
+    expect(find(kept).source?.import).toMatchObject({
+      status: 'failed',
+      storage: null,
+      error: { code: 'media-missing', retryable: true },
+    });
+    expect(find(changed).source?.import.error?.message).toMatch(/no longer stored/);
+    expect(storage.stored(changed)).toBeUndefined();
+
+    expect(manager.retry(kept)).toBe(true);
+    await waitFor(() => importStatus(kept) === 'ready');
+    expect(find(kept).file?.size).toBe(MP4.byteLength);
+  });
+
+  it('continues a download that stopped when the page closed from what was stored', async () => {
+    const { manager } = setup();
+    const id = restoredLink('partial', {
+      status: 'interrupted',
+      storage: 'opfs',
+      receivedBytes: 10,
+    });
+    await storeFile(id, MP4.slice(0, 81_920));
+
+    await manager.recover();
+    expect(find(id).source?.import).toMatchObject({
+      status: 'interrupted',
+      receivedBytes: 81_920,
+      storage: 'opfs',
+    });
+
+    const offset = 81_920 - 64 * 1024;
+    server.queue({
+      status: 206,
+      headers: {
+        'content-type': 'video/mp4',
+        'content-length': String(MP4.byteLength - offset),
+        'content-range': `bytes ${offset}-${MP4.byteLength - 1}/${MP4.byteLength}`,
+      },
+      chunks: chunked(MP4.slice(offset)),
+    });
+    expect(manager.retry(id)).toBe(true);
+    await waitFor(() => importStatus(id) === 'ready');
+    expect(server.calls[0]!.init.headers).toEqual({ Range: `bytes=${offset}-` });
+    expect(new Uint8Array(await find(id).file!.arrayBuffer())).toEqual(MP4);
+  });
+
+  it('deletes stored media nothing needs any more', async () => {
+    const { manager } = setup();
+    const done = restoredLink(
+      'done',
+      { status: 'ready', storage: 'opfs' },
+      { job: { ...createJobState(RECORDING_SEC), status: 'completed' } },
+    );
+    await storeFile(done, MP4);
+    // Left by an item that is in no queue.
+    await storeFile('orphan', MP4);
+
+    await manager.recover();
+    expect(storage.stored(done)).toBeUndefined();
+    expect(storage.stored('orphan')).toBeUndefined();
+    expect(find(done).source?.import.storage).toBeNull();
+    expect(importStatus(done)).toBe('ready');
+  });
+
+  it('leaves stored media of a queue open in another tab alone', async () => {
+    const shared = createLocks();
+    vi.stubGlobal('navigator', { locks: shared.locks });
+    try {
+      const { manager } = setup();
+      const release = shared.holdElsewhere('transcriber-job-item-elsewhere');
+      await storeFile('item-elsewhere', MP4);
+      await manager.recover();
+      expect(storage.stored('item-elsewhere')).toBeDefined();
+      release();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('does not start the import worker when nothing can be stored', async () => {
+    const createBackend = vi.fn();
+    const manager = new ImportManager({
+      queue: new TranscriptionController(),
+      createBackend,
+      storedMediaMayExist: async () => false,
+    });
+    await manager.recover();
+    expect(createBackend).not.toHaveBeenCalled();
   });
 });

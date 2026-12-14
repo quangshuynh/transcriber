@@ -654,7 +654,7 @@ describe('rows for media from links', () => {
     const progress = screen.getByTestId('import-progress');
     await userEvent.click(within(progress).getByRole('button', { name: 'Cancel imports' }));
     expect(handlers.onCancelImports).toHaveBeenCalledTimes(1);
-    await userEvent.click(within(progress).getByRole('button', { name: 'Retry failed import' }));
+    await userEvent.click(within(progress).getByRole('button', { name: 'Retry import' }));
     expect(handlers.onRetryImports).toHaveBeenCalledTimes(1);
   });
 
@@ -672,7 +672,27 @@ describe('rows for media from links', () => {
     const progress = screen.getByTestId('import-progress');
     expect(progress).toHaveTextContent('2 links could not be imported.');
     expect(within(progress).queryByRole('progressbar')).toBeNull();
-    expect(within(progress).getByRole('button', { name: 'Retry 2 failed imports' })).toBeEnabled();
+    expect(within(progress).getByRole('button', { name: 'Retry 2 imports' })).toBeEnabled();
+  });
+
+  it('tells downloads that stopped apart from links that failed', () => {
+    panel([
+      link('https://example.com/1.mp4', {
+        status: 'interrupted',
+        receivedBytes: 200_000,
+        storage: 'opfs',
+        error: describeImportError('interrupted', { pageClosed: true, receivedBytes: 200_000 }),
+      }),
+      link('https://example.com/2.mp4', {
+        status: 'failed',
+        error: describeImportError('network'),
+      }),
+    ]);
+    const progress = screen.getByTestId('import-progress');
+    expect(progress).toHaveTextContent(
+      '1 download stopped before it finished. 1 link could not be imported.',
+    );
+    expect(within(progress).getByRole('button', { name: 'Retry 2 imports' })).toBeEnabled();
   });
 
   it('sums up the downloads of a batch', () => {

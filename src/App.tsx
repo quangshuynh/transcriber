@@ -126,17 +126,33 @@ export function App() {
     let disconnect: (() => void) | null = null;
     void persistence.restoreQueue().then((restored) => {
       if (!active) return;
+      if (restored.length > 0) restoreItems(restored);
+      // Media imported from links: attached again where it is still stored, cleaned up where
+      // nothing needs it.
+      void importManager.recover();
       if (restored.length > 0) {
-        restoreItems(restored);
         const unfinished = restored.filter(
           (item) => item.job.status === 'interrupted' || item.job.status === 'paused',
         ).length;
+        // Downloads from links do not continue on their own after a reload.
+        const stopped = restored.filter(
+          (item) => item.source?.import.status === 'interrupted',
+        ).length;
         announce(
-          unfinished === 0
-            ? 'Your queue was restored.'
-            : unfinished === 1
-              ? 'Your queue was restored, with 1 unfinished transcription.'
-              : `Your queue was restored, with ${unfinished} unfinished transcriptions.`,
+          [
+            unfinished === 0
+              ? 'Your queue was restored.'
+              : unfinished === 1
+                ? 'Your queue was restored, with 1 unfinished transcription.'
+                : `Your queue was restored, with ${unfinished} unfinished transcriptions.`,
+            stopped === 0
+              ? ''
+              : stopped === 1
+                ? '1 download from a link stopped when the page closed; resume it from the queue.'
+                : `${stopped} downloads from links stopped when the page closed; resume them from the queue.`,
+          ]
+            .filter(Boolean)
+            .join(' '),
         );
       }
       disconnect = persistence.connectQueue();
