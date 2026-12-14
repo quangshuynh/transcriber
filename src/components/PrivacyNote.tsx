@@ -32,6 +32,11 @@ export function PrivacyDetails() {
           first time you use it, then kept in your browser cache.
         </li>
         <li>
+          When you import from a link, your browser downloads the file directly from that website,
+          which sees the request and your IP address like any other download. No cookies or saved
+          sign-ins are sent with it, and it does not pass through any other server.
+        </li>
+        <li>
           No media, audio, file names, or transcript text is sent anywhere. There is no server, no
           account, no analytics, and no tracking cookies.
         </li>
@@ -43,6 +48,13 @@ export function PrivacyDetails() {
           If transcript history is on, finished and in-progress transcripts in this browser&apos;s
           storage, so you can recover work after a crash. You can turn history off or delete it at
           any time.
+        </li>
+        <li>
+          Media imported from a link, in this site&apos;s private browser storage while it is in the
+          queue. It is deleted when you remove it or cancel its import, and once its transcript is
+          finished it is deleted the next time the page opens. With history on, the links themselves
+          are kept so an interrupted import can continue, except links with access tokens or
+          signatures, which are never stored.
         </li>
         <li>Your settings, such as theme and preferred model.</li>
       </ul>
