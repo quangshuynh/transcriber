@@ -41,7 +41,7 @@ import { classifyInferenceError } from './lib/gpu/errors';
 import type { ModelId } from './lib/models/registry';
 import { effectiveDevice, effectiveModelId, getEngineManager } from './services/engine';
 import { ACTIVE_STATUSES } from './state/job';
-import { isImporting, isItemReady, needsImport } from './state/selectors';
+import { awaitingMedia, isImporting, isItemReady, needsImport } from './state/selectors';
 import { useAppStore } from './state/store';
 import { importManager } from './services/import-manager';
 import { transcriptionController } from './services/transcription-controller';
@@ -186,9 +186,10 @@ export function App() {
       ((item.file !== null && isItemReady(item)) || isImporting(item)),
   );
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
+  // A link whose media never arrived has no transcript to show; its queue row explains it.
   const shownItem =
-    items.find((item) => item.id === selectedItemId) ??
-    items.find((item) => item.job.status !== 'waiting') ??
+    items.find((item) => item.id === selectedItemId && !awaitingMedia(item)) ??
+    items.find((item) => item.job.status !== 'waiting' && !awaitingMedia(item)) ??
     null;
   const filesRemaining = items.filter(
     (item) => item.job.status === 'waiting' || ACTIVE_STATUSES.includes(item.job.status),

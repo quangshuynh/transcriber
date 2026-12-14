@@ -55,6 +55,16 @@ export function needsImport(item: QueueItem): boolean {
   );
 }
 
+/**
+ * True for an item from a link that has no media and nothing transcribed, such as a link whose
+ * download failed or was cancelled. There is no transcript to show or export: its queue row says
+ * what happened. (A transcript started before a reload is still shown while its media is
+ * missing.)
+ */
+export function awaitingMedia(item: QueueItem): boolean {
+  return needsImport(item) && item.job.segments.length === 0;
+}
+
 /** True when an item's media can be imported again from the link it has. */
 export function canRetryImport(item: QueueItem): boolean {
   return needsImport(item) && Boolean(item.source?.url);

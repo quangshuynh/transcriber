@@ -631,6 +631,40 @@ describe('rows for media from links', () => {
     expect(within(a).getByRole('button', { name: 'Paste link again for a.mp4' })).toBeEnabled();
   });
 
+  it('offers no transcript to view for a link whose media never arrived', () => {
+    panel([
+      link('https://example.com/a.mp4', { status: 'failed' }, 'failed'),
+      link('https://example.com/b.mp4', { status: 'cancelled' }, 'cancelled'),
+    ]);
+    expect(within(row('a.mp4')).queryByRole('button', { name: /View transcript/ })).toBeNull();
+    expect(within(row('b.mp4')).queryByRole('button', { name: /View transcript/ })).toBeNull();
+    expect(
+      within(row('a.mp4')).getByRole('button', { name: 'Retry import of a.mp4' }),
+    ).toBeEnabled();
+  });
+
+  it('says when a download is kept in memory instead of storage', () => {
+    panel([
+      link('https://example.com/a.mp4', {
+        status: 'downloading',
+        receivedBytes: 1000,
+        totalBytes: 5000,
+        storage: 'memory',
+      }),
+      link('https://example.com/b.mp4', {
+        status: 'downloading',
+        receivedBytes: 1000,
+        totalBytes: 5000,
+        storage: 'opfs',
+      }),
+    ]);
+    expect(row('a.mp4')).toHaveTextContent(
+      'Kept in memory, because this browser cannot save downloads to its storage.',
+    );
+    expect(row('a.mp4')).toHaveTextContent('Imports are limited to 1 GB');
+    expect(row('b.mp4')).not.toHaveTextContent('Kept in memory');
+  });
+
   it('offers nothing to import for a finished transcript whose media was released', () => {
     panel([
       link('https://example.com/done.mp4', { status: 'ready' }, 'completed', {
@@ -714,7 +748,7 @@ describe('rows for media from links', () => {
       }),
     ]);
     const progress = screen.getByTestId('import-progress');
-    expect(progress).toHaveTextContent('Importing 3 links: 2 in progress, 1 waiting, 1 failed.');
+    expect(progress).toHaveTextContent('Importing links: 2 in progress, 1 waiting, 1 failed.');
     expect(progress).toHaveTextContent('15 MB of 40 MB');
     expect(within(progress).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '37.5');
   });

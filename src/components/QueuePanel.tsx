@@ -27,6 +27,7 @@ import { addFilesButton, focusAfterRender, focusLost, mainLandmark } from '../li
 import { formatBytes } from '../lib/format/bytes';
 import { formatDuration, formatTimestamp } from '../lib/format/time';
 import { pageRules } from '../lib/import/page-rules';
+import { MEMORY_IMPORT_LIMIT } from '../lib/import/storage';
 import {
   IMPORT_STATUS_LABELS,
   canResumeDownload,
@@ -53,6 +54,7 @@ import {
   type ImportSummary,
 } from '../state/queue-summary';
 import {
+  awaitingMedia,
   canRetryImport,
   isImporting,
   isItemReady,
@@ -519,7 +521,7 @@ function ImportProgress({
   return (
     <div className="import-progress" data-testid="import-progress">
       <p className="import-progress__text">
-        <span>{`Importing ${plural(pending, 'link', 'links')}: ${parts.join(', ')}.`}</span>
+        <span>{`Importing links: ${parts.join(', ')}.`}</span>
         {bytes ? <span className="tabular">{bytes}</span> : null}
       </p>
       <ProgressBar
@@ -638,6 +640,11 @@ const QueueRow = memo(function QueueRow({
   const Icon = state.icon;
   const label = state.label;
   const importError = source && needsImport(item) ? source.import.error : null;
+  // Without disk storage the download is held in memory: limited, and lost when the page closes.
+  const inMemory =
+    source?.import.storage === 'memory' &&
+    status !== 'completed' &&
+    (importing || source.import.status === 'ready');
   const download = source && importing ? downloadText(source) : null;
   // A link's size is known once the server announces it (a local file's always is).
   const sizeBytes =
@@ -699,7 +706,7 @@ const QueueRow = memo(function QueueRow({
           </p>
         </div>
         {source ? (
-          // Long links are cut short on screen; focusing the link shows all of it.
+          // Long links are cut short on screen; focusing (or tapping) the link shows all of it.
           <p className="queue-row__source" tabIndex={0} title={source.displayUrl}>
             <LinkIcon size={12} aria-hidden="true" />
             <span className="visually-hidden">Imported from </span>
@@ -791,6 +798,17 @@ const QueueRow = memo(function QueueRow({
         {problems.map((problem) => (
           <ProblemMessage key={problem.code} problem={problem} />
         ))}
+        {inMemory ? (
+          <div className="notice notice--warning" data-memory-note>
+            <TriangleExclamationPoint size={16} aria-hidden="true" />
+            <div>
+              <p>Kept in memory, because this browser cannot save downloads to its storage.</p>
+              <p className="notice__hint">
+                {`Imports are limited to ${formatBytes(MEMORY_IMPORT_LIMIT)}, and this one is lost if the page is closed or reloaded.`}
+              </p>
+            </div>
+          </div>
+        ) : null}
         {importError ? (
           <div className="notice notice--error" data-import-error={importError.code}>
             <CircleX size={16} aria-hidden="true" />
@@ -883,7 +901,7 @@ function QueueRowActions({
       </button>,
     );
   }
-  if (available.view && !selected) {
+  if (available.view && !selected && !awaitingMedia(item)) {
     buttons.push(
       <button
         key="view"

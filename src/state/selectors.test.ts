@@ -3,7 +3,14 @@ import { createRemoteSource, type ImportStatus } from '../lib/import/types';
 import { checkMediaUrl } from '../lib/import/url';
 import type { MediaInfo } from '../lib/media/types';
 import { createJobState, type JobStatus } from './job';
-import { awaitingInspection, canRetryImport, isImporting, needsImport, nextJob } from './selectors';
+import {
+  awaitingInspection,
+  awaitingMedia,
+  canRetryImport,
+  isImporting,
+  needsImport,
+  nextJob,
+} from './selectors';
 import type { QueueItem } from './types';
 
 function info(overrides: Partial<MediaInfo> = {}): MediaInfo {
@@ -163,6 +170,22 @@ describe('imports', () => {
     ).toBe(false);
     // Local files are never imported.
     expect(needsImport(item('a', 'waiting', { file: null }))).toBe(false);
+  });
+
+  it('has no transcript to show for a link whose media never arrived', () => {
+    const failed = remote('a', 'failed', { job: { ...createJobState(), status: 'failed' } });
+    expect(awaitingMedia(failed)).toBe(true);
+    expect(awaitingMedia(remote('a', 'cancelled'))).toBe(true);
+    // A transcript started before a reload is still shown while its media is missing.
+    const started = {
+      ...createJobState(),
+      status: 'interrupted' as const,
+      segments: [{ id: 's1', start: 0, end: 2, text: 'Hello.' }],
+    };
+    expect(awaitingMedia(remote('a', 'interrupted', { job: started }))).toBe(false);
+    expect(awaitingMedia(remote('a', 'ready'))).toBe(false);
+    expect(awaitingMedia(remote('a', 'downloading'))).toBe(false);
+    expect(awaitingMedia(item('a', 'failed'))).toBe(false);
   });
 
   it('retries an import only from a link that was kept', () => {

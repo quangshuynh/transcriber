@@ -85,7 +85,7 @@ export function describeImportError(
       return withStatus({
         message:
           'This link points to this device or your local network, which is blocked by default.',
-        hint: 'If you trust this address, allow local network addresses in Settings, under Imports.',
+        hint: 'If you trust this address, turn on "Allow links to this device and the local network" in Settings, under Imports from links.',
         retryable: false,
       });
     case 'insecure-url':
