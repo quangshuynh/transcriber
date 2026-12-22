@@ -23,6 +23,21 @@ const COMPANION_PORT = Number(process.env.E2E_COMPANION_PORT ?? 28790);
 /** Specs with a project of their own, which the others leave out. */
 const OWN_PROJECT = ['**/mobile.spec.ts', '**/companion.spec.ts'];
 
+/** The page at its production address, together with the companion on the given port. */
+const withCompanion = (companionPort: number) => ({
+  testDir: 'tests/e2e',
+  testMatch: '**/companion.spec.ts',
+  // One companion at a time: the tests of a project share its port.
+  workers: 1,
+  use: {
+    // Answered from the production build served locally (tests/e2e/support/companion).
+    baseURL: 'https://quangshuynh.github.io/transcriber/',
+    actionTimeout: 20_000,
+    previewUrl: PREVIEW_URL,
+    companionPort,
+  },
+});
+
 /** The options of the test fixtures, as tests/e2e/support/fixtures describes them. */
 interface TestOptions {
   device: 'wasm' | 'webgpu';
@@ -92,18 +107,22 @@ export default defineConfig<TestOptions>({
     ...(COMPANION
       ? [
           {
+            ...withCompanion(COMPANION_PORT),
             name: 'companion',
-            testDir: 'tests/e2e',
-            testMatch: '**/companion.spec.ts',
-            // One companion at a time: they share a port.
-            workers: 1,
+            use: { ...devices['Desktop Chrome'], ...withCompanion(COMPANION_PORT).use },
+          },
+        ]
+      : []),
+    ...(COMPANION && ALL_BROWSERS
+      ? [
+          {
+            ...withCompanion(COMPANION_PORT + 1),
+            name: 'companion-firefox',
             use: {
-              ...devices['Desktop Chrome'],
-              // Answered from the production build served locally (tests/e2e/support/companion).
-              baseURL: 'https://quangshuynh.github.io/transcriber/',
-              actionTimeout: 20_000,
-              previewUrl: PREVIEW_URL,
-              companionPort: COMPANION_PORT,
+              ...devices['Desktop Firefox'],
+              ...withCompanion(COMPANION_PORT + 1).use,
+              // As if the user had allowed the page to access apps on this device.
+              launchOptions: { firefoxUserPrefs: { 'permissions.default.loopback-network': 1 } },
             },
           },
         ]

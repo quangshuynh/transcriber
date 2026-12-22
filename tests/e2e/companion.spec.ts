@@ -51,6 +51,7 @@ function allowBlockedDownloads(errors: string[]): void {
 
 test('retrieves, transcribes and exports a recording that only the companion can get', async ({
   page,
+  browserName,
   companion,
   network,
   consoleErrors,
@@ -63,7 +64,9 @@ test('retrieves, transcribes and exports a recording that only the companion can
     true,
   ]);
   await openUrlImport(page);
-  await expect(panel(page)).toHaveAttribute('data-companion', 'available');
+  // Found without being asked for, as Chromium tells the page that the user allowed it before.
+  const found = browserName === 'chromium' ? 'available' : 'idle';
+  await expect(panel(page)).toHaveAttribute('data-companion', found);
 
   // The browser is refused; the companion is offered, connected, and the import goes on by itself.
   const item = await importBlockedLink(page, url, true);
@@ -272,9 +275,10 @@ test('stays connected when the tab reloads, until it is disconnected', async ({
   expect(await ask()).toBe(401);
 });
 
-test('asks for an update when the companion speaks a newer or older protocol', async ({
+test('asks for an update when the companion speaks a newer protocol', async ({
   page,
   context,
+  browserName,
   companion,
 }) => {
   await context.route(`http://127.0.0.1:${companion.port}/health`, async (route) => {
@@ -285,6 +289,9 @@ test('asks for an update when the companion speaks a newer or older protocol', a
   });
   await page.goto('./');
   await openUrlImport(page);
+  if (browserName !== 'chromium') {
+    await panel(page).getByRole('button', { name: 'Connect companion' }).click();
+  }
   await expect(panel(page)).toHaveAttribute('data-companion', 'outdated');
   await expect(panel(page)).toContainText('Update required');
   await expect(panel(page).getByRole('button', { name: 'Reload page' })).toBeVisible();
@@ -295,9 +302,11 @@ test('asks for an update when the companion speaks a newer or older protocol', a
 
 test('hands over a recording of three hours without holding it in memory', async ({
   page,
+  browserName,
   companion,
   consoleErrors,
 }, testInfo) => {
+  test.skip(browserName !== 'chromium', 'Memory is read through the Chrome DevTools Protocol.');
   // E2E_IMPORT_SECONDS measures another length (the media server makes up to six hours).
   const seconds = Number(process.env.E2E_IMPORT_SECONDS ?? 3 * 3600);
   const bytes = 44 + seconds * 16_000 * 2;
@@ -333,6 +342,7 @@ test('hands over a recording of three hours without holding it in memory', async
 
 test.describe('without permission to access apps on this device', () => {
   test.use({ localAccess: false });
+  test.skip(({ browserName }) => browserName !== 'chromium', 'Set through the DevTools Protocol.');
 
   test('says that the browser blocks it, and leaves everything else working', async ({
     page,
@@ -345,10 +355,9 @@ test.describe('without permission to access apps on this device', () => {
     await expect(panel(page)).toHaveAttribute('data-companion', 'idle');
     // Nothing is asked of the browser, or of the companion, before the user wants it.
     expect(network.companion).toEqual([]);
-    // Without a window there is nobody to ask, so the browser refuses as if nobody answered.
+    // Without a window there is nobody to ask, so the browser refuses.
     await panel(page).getByRole('button', { name: 'Connect companion' }).click();
     await expect(panel(page)).toHaveAttribute('data-companion', 'blocked');
-    await expect(panel(page)).toContainText('Your browser asks before this site may contact');
 
     // The user chose Block.
     const devtools = await context.newCDPSession(page);

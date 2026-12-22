@@ -125,14 +125,17 @@ export const test = base.extend<{
     }
   },
   production: [
-    async ({ context, network, previewUrl, companionPort, localAccess }, use) => {
+    async ({ context, browserName, network, previewUrl, companionPort, localAccess }, use) => {
       void network; // Set up first, so that the routes added here are tried before its own.
       await context.route(`${PRODUCTION_ORIGIN}/**`, async (route) => {
         const { pathname, search } = new URL(route.request().url());
-        const response = await route.fetch({ url: new URL(pathname + search, previewUrl).href });
-        await route.fulfill({ response });
+        // The local server only answers requests to itself.
+        const { host: _host, ...headers } = route.request().headers();
+        const url = new URL(pathname + search, previewUrl).href;
+        await route.fulfill({ response: await route.fetch({ url, headers }) });
       });
-      if (localAccess) {
+      // Firefox is started with this permission instead (see playwright.config.ts).
+      if (localAccess && browserName === 'chromium') {
         await context.grantPermissions(['local-network-access'], { origin: PRODUCTION_ORIGIN });
       }
       await context.addInitScript((port) => {
