@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import socket
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -104,6 +106,24 @@ def test_the_sound_of_a_video_is_all_that_is_offered(
     assert status["progress"]["preparedSeconds"] == pytest.approx(11, abs=0.1)
     audio = website.get("/v1/imports/video/audio").content
     assert len(audio) == status["audio"]["bytes"] < (FIXTURES / "speech.mp4").stat().st_size
+
+
+@pytest.mark.security
+def test_a_transfer_goes_on_when_others_connect(
+    configured: Callable[..., Config], media: MediaServer
+) -> None:
+    with running(configured()) as companion:
+        website = companion.paired()
+        ask(website, "long", media.url("/media/speech.mp3?repeat=300"))
+        wait_for(website, "long")
+        with (
+            website.stream("GET", "/v1/imports/long/audio") as audio,
+            contextlib.ExitStack() as unused,
+        ):
+            for _ in range(200):
+                address = ("127.0.0.1", companion.notifier.port)
+                unused.enter_context(socket.create_connection(address, timeout=10))
+            assert audio.read() == SPEECH * 300
 
 
 def test_audio_can_be_fetched_in_parts(website: httpx.Client, media: MediaServer) -> None:

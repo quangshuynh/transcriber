@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import socket
 import sys
 from collections.abc import Callable
 
 import uvicorn
+from uvicorn.protocols.http.h11_impl import H11Protocol
 
 from .app import create_app
 from .config import LOOPBACK, Config
@@ -18,6 +20,12 @@ from .tools import find_ffmpeg, yt_dlp_version
 from .workspace import Workspace, WorkspaceError
 
 log = get_logger("server")
+
+MAX_CONNECTIONS = 64
+"""With more than these, requests are turned away."""
+
+KEPT_CONNECTIONS = 48
+"""With more than these, unused ones are closed."""
 
 
 class StartError(Exception):
@@ -53,6 +61,41 @@ def bind_loopback(port: int) -> socket.socket:
     return listener
 
 
+class _Connection(H11Protocol):
+    """Makes room for a new connection by closing the ones that have been unused the longest.
+
+    Every website can make the browser open connections to this computer, without anyone being
+    asked, because nothing is sent through them. The server never closes a connection that had no
+    request yet, so they would add up until it turns everyone away.
+    """
+
+    unused_since = 0.0
+
+    @property
+    def unused(self) -> bool:
+        return self.cycle is None or self.cycle.response_complete
+
+    def connection_made(  # type: ignore[override]  # As in the class this extends.
+        self, transport: asyncio.Transport
+    ) -> None:
+        super().connection_made(transport)
+        self.unused_since = self.loop.time()
+        # Those that are closing already are gone before the next request is read.
+        kept = [
+            connection
+            for connection in self.connections
+            if isinstance(connection, _Connection) and not connection.transport.is_closing()
+        ]
+        closable = [connection for connection in kept if connection.unused]
+        closable.sort(key=lambda connection: connection.unused_since)
+        for connection in closable[: max(0, len(kept) - KEPT_CONNECTIONS)]:
+            connection.shutdown()
+
+    def on_response_complete(self) -> None:
+        self.unused_since = self.loop.time()
+        super().on_response_complete()
+
+
 async def serve(
     config: Config, notifier: Notifier, on_server: Callable[[uvicorn.Server], None] | None = None
 ) -> None:
@@ -79,8 +122,8 @@ async def serve(
                 access_log=False,
                 date_header=False,
                 h11_max_incomplete_event_size=16 * 1024,
-                http="h11",
-                limit_concurrency=64,
+                http=_Connection,
+                limit_concurrency=MAX_CONNECTIONS,
                 log_config=None,
                 # On by default, and would believe any local program about who is calling.
                 proxy_headers=False,

@@ -1,5 +1,6 @@
 """Which requests are answered at all. Every request here goes through a real socket."""
 
+import contextlib
 import http.client
 import socket
 from collections.abc import Sequence
@@ -7,6 +8,7 @@ from collections.abc import Sequence
 import pytest
 
 from support import Running
+from transcriber_companion import app
 from transcriber_companion.config import WEBSITE_ORIGIN
 from transcriber_companion.errors import CompanionError, ErrorCode
 from transcriber_companion.security import RateLimiter
@@ -155,6 +157,26 @@ def test_oversized_requests_are_refused_unread(companion: Running) -> None:
     declared = [host(companion), ("Origin", WEBSITE_ORIGIN), ("Content-Length", str(10**12))]
     assert raw_request(companion, declared, method="POST")[0] == 413
     assert client.get("/health", headers={"x-padding": "a" * 40_000}).status_code == 413
+
+
+def test_unused_connections_do_not_block_the_companion(companion: Running) -> None:
+    """Any website can open some without anyone being asked, as nothing is sent through them."""
+    website = companion.paired()
+    with contextlib.ExitStack() as unused:
+        for _ in range(200):
+            address = ("127.0.0.1", companion.notifier.port)
+            unused.enter_context(socket.create_connection(address, timeout=10))
+        assert website.get("/v1/capabilities").status_code == 200
+        assert raw_request(companion, [host(companion)])[0] == 200
+
+
+def test_a_request_that_does_not_end_is_given_up(
+    companion: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(app, "BODY_SECONDS", 0.2)
+    announced = [("Content-Type", "application/json"), ("Content-Length", "100")]
+    headers = [host(companion), ("Origin", WEBSITE_ORIGIN), *announced]
+    assert raw_request(companion, headers, method="POST", path="/v1/pairing")[0] == 400
 
 
 def test_unknown_paths_answer_like_the_protocol(companion: Running) -> None:

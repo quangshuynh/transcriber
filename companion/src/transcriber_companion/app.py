@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TypeVar
 
 from pydantic import TypeAdapter, ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import FileResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp
@@ -32,6 +33,9 @@ log = get_logger("app")
 M = TypeVar("M", bound=Message)
 _IMPORT_ID: TypeAdapter[str] = TypeAdapter(ImportId)
 
+BODY_SECONDS = 10.0
+"""How long the body of a request may take. They are small and come from this computer."""
+
 
 def answer(message: Message, status: int = 200) -> Response:
     return Response(message.to_json(), status_code=status, media_type="application/json")
@@ -43,13 +47,14 @@ async def read(request: Request, model: type[M]) -> M:
     if media_type != "application/json":
         raise CompanionError(ErrorCode.INVALID_REQUEST)
     body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > MAX_BODY_BYTES:
-            raise CompanionError(ErrorCode.REQUEST_TOO_LARGE)
     try:
+        async with asyncio.timeout(BODY_SECONDS):
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > MAX_BODY_BYTES:
+                    raise CompanionError(ErrorCode.REQUEST_TOO_LARGE)
         return model.model_validate_json(bytes(body))
-    except ValidationError:
+    except (TimeoutError, ClientDisconnect, ValidationError):
         raise CompanionError(ErrorCode.INVALID_REQUEST) from None
 
 
