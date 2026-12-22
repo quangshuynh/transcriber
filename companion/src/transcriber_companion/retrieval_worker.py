@@ -176,8 +176,10 @@ class Retrieval:
             def build_request_director(self, _handlers: object, _preferences: object = None) -> Any:
                 return super().build_request_director([UrllibRH], None)
 
-        Guard(Path.cwd(), self._media_hosts).install()
         with Client(self._options(yt_dlp.version.__version__)) as client:
+            # Only now: while yt-dlp sets itself up, Python looks up the version of Windows. When
+            # Windows is too busy to answer, it runs a system command, which the guard would stop.
+            Guard(Path.cwd(), self._media_hosts).install()
             info = self._only_item(client, client.extract_info(self._url, download=False))
             self._check_kind(info)
             if not info.get("url"):

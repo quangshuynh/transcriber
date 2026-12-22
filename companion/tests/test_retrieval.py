@@ -255,6 +255,23 @@ def test_nothing_the_process_says_is_taken_on_trust(
     assert one.refusal("/media/speech.mp3") is code
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Only Windows is asked for its version.")
+def test_a_busy_windows_does_not_get_in_the_way(
+    one: Import, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python then runs a system command instead, which the guard must not mistake for yt-dlp's."""
+    script = (
+        "import platform\n"
+        "def too_busy(*_):\n"
+        "    raise OSError\n"
+        "platform._wmi_query = too_busy\n"
+        "from transcriber_companion.retrieval_worker import main\n"
+        "main()\n"
+    )
+    monkeypatch.setattr(retrieval, "_command", lambda: [sys.executable, "-c", script])
+    assert one.run("/media/speech.mp3").read_bytes() == SPEECH
+
+
 def test_a_silent_process_is_given_up_on(one: Import, monkeypatch: pytest.MonkeyPatch) -> None:
     command = [sys.executable, "-c", "import time; time.sleep(60)"]
     monkeypatch.setattr(retrieval, "_command", lambda: command)

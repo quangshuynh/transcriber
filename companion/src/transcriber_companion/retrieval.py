@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -112,7 +113,8 @@ async def retrieve(
                         Progress(received_bytes=event.received_bytes, total_bytes=event.total_bytes)
                     )
                 case _Failed():
-                    log.info("Retrieval failed: %s (%s)", event.code, event.detail)
+                    level = logging.WARNING if event.code is ErrorCode.INTERNAL else logging.INFO
+                    log.log(level, "Retrieval failed: %s (%s)", event.code, event.detail)
                     raise CompanionError(event.code)
                 case _Finished():
                     return folder.owned(folder.file(SOURCE))
