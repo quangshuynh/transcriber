@@ -692,6 +692,7 @@ const QueueRow = memo(function QueueRow({
     status !== 'completed' &&
     (importing || source.import.status === 'ready');
   const step = source && importing ? importStep(source) : null;
+  const details = source?.metadata?.details;
   // A link's size is known once the server announces it (a local file's always is).
   const sizeBytes =
     !source || item.file
@@ -788,6 +789,18 @@ const QueueRow = memo(function QueueRow({
                 </div>
               ) : null}
             </>
+          ) : null}
+          {details?.platform ? (
+            <div>
+              <dt>Website</dt>
+              <dd>{details.platform}</dd>
+            </div>
+          ) : null}
+          {details?.creator ? (
+            <div>
+              <dt>Creator</dt>
+              <dd dir="auto">{details.creator}</dd>
+            </div>
           ) : null}
         </dl>
         {step ? (

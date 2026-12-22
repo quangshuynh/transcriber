@@ -1,10 +1,12 @@
 import { strToU8, zipSync } from 'fflate';
 import { formatTimestamp } from '../format/time';
+import type { SourceDetails } from '../import/types';
 import {
   emptyTranscriptNote,
   joinTexts,
   languageLabel,
   paragraphs,
+  sourceCredits,
   sourceUrl,
   timeBlocks,
   type ExportDocument,
@@ -56,6 +58,8 @@ export function toPlainText(
 ): string {
   const header: string[] = [];
   header.push(`Source: ${sourceUrl(document, includeSourceUrl) ?? document.sourceName}`);
+  for (const { label, value } of sourceCredits(document, includeSourceUrl))
+    header.push(`${label}: ${value}`);
   if (document.durationSec !== null)
     header.push(`Duration: ${formatTimestamp(document.durationSec)}`);
   const language = languageLabel(document);
@@ -94,6 +98,22 @@ function jsonSource(document: ExportDocument, includeSourceUrl: boolean) {
     sizeBytes: origin.sizeBytes,
     container: origin.container,
     importedAt: origin.importedAt ? new Date(origin.importedAt).toISOString() : null,
+    ...(origin.details ? companionSource(origin.details, includeSourceUrl) : {}),
+  };
+}
+
+/** Added for media the companion retrieved: the original apart from the audio made of it. */
+function companionSource(details: SourceDetails, includeSourceUrl: boolean) {
+  return {
+    provider: 'companion',
+    original: {
+      title: details.title,
+      ...(includeSourceUrl
+        ? { platform: details.platform, creator: details.creator, webpageUrl: details.webpageUrl }
+        : {}),
+      durationSec: details.durationSeconds,
+    },
+    audio: { codec: details.codec, preparation: details.preparation },
   };
 }
 

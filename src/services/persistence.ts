@@ -256,6 +256,7 @@ function sourceLayout(item: QueueItem): string {
     state.status,
     state.storage,
     state.error?.code,
+    source.provider,
     source.displayUrl,
     source.url === null,
     source.metadata ? 'metadata' : '',

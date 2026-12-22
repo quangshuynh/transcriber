@@ -5,6 +5,7 @@ import {
   joinTexts,
   languageLabel,
   paragraphs,
+  sourceCredits,
   sourceUrl,
   timeBlocks,
   type ExportDocument,
@@ -98,9 +99,14 @@ export function toMarkdown(document: ExportDocument, options: MarkdownOptions): 
   const lines: string[] = [];
   const plain = options.preset === 'minimal';
   if (options.includeMetadata) {
-    lines.push(`# ${escapeMarkdownBlock(baseName(document.sourceName)) || 'Transcript'}`, '');
-    const url = sourceUrl(document, options.includeSourceUrl !== false);
+    // A recording's title, where one is known; its file name lacks what file names cannot have.
+    const title = document.origin?.details?.title ?? baseName(document.sourceName);
+    const includeSourceUrl = options.includeSourceUrl !== false;
+    lines.push(`# ${escapeMarkdownBlock(title) || 'Transcript'}`, '');
+    const url = sourceUrl(document, includeSourceUrl);
     lines.push(`- Source: ${url ? markdownUrl(url) : escapeMarkdownInline(document.sourceName)}`);
+    for (const { label, value } of sourceCredits(document, includeSourceUrl))
+      lines.push(`- ${label}: ${escapeMarkdownInline(value)}`);
     if (document.durationSec !== null)
       lines.push(`- Duration: ${formatTimestamp(document.durationSec)}`);
     const language = languageLabel(document);

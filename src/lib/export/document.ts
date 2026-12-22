@@ -1,4 +1,5 @@
 import { displayText, isEdited, type Edits } from '../editor/edits';
+import type { SourceDetails } from '../import/types';
 import { NO_SPACE_LANGUAGES, languageName } from '../whisper/languages';
 import type { TranscriptGap, TranscriptSegment, TranscriptWord } from '../transcript/types';
 import { sanitizeDisplayName, stripUnsafeCharacters } from '../text/sanitize';
@@ -33,6 +34,8 @@ export interface ExportOrigin {
   /** Container recognized from the media itself. */
   container: string | null;
   importedAt: number | null;
+  /** What is known about the original and its audio, when the companion retrieved it. */
+  details?: SourceDetails | null;
 }
 
 /**
@@ -121,6 +124,21 @@ function cleanOrigin(origin: ExportOrigin): ExportOrigin {
     finalUrl: origin.finalUrl === null ? null : stripUnsafeCharacters(origin.finalUrl),
     contentType: origin.contentType === null ? null : stripUnsafeCharacters(origin.contentType),
     container: origin.container === null ? null : stripUnsafeCharacters(origin.container),
+    details: origin.details ? cleanDetails(origin.details) : null,
+  };
+}
+
+/** Text from a website: one line, without invisible characters. */
+function cleanDetails(details: SourceDetails): SourceDetails {
+  const clean = (value: string | null) =>
+    value === null ? null : sanitizeDisplayName(value, '') || null;
+  return {
+    ...details,
+    platform: clean(details.platform),
+    title: clean(details.title),
+    creator: clean(details.creator),
+    webpageUrl: clean(details.webpageUrl),
+    codec: clean(details.codec),
   };
 }
 
@@ -130,6 +148,18 @@ function cleanOrigin(origin: ExportOrigin): ExportOrigin {
  */
 export function sourceUrl(document: ExportDocument, includeSourceUrl: boolean): string | null {
   return includeSourceUrl && document.origin ? document.origin.url : null;
+}
+
+/** The website and the creator of an imported recording, where known: left out like its link. */
+export function sourceCredits(
+  document: ExportDocument,
+  includeSourceUrl: boolean,
+): { label: string; value: string }[] {
+  const details = includeSourceUrl ? document.origin?.details : null;
+  return [
+    { label: 'Website', value: details?.platform },
+    { label: 'Creator', value: details?.creator },
+  ].filter((credit): credit is { label: string; value: string } => Boolean(credit.value));
 }
 
 export function languageLabel(document: ExportDocument): string | null {

@@ -6,6 +6,8 @@
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
+/** Anything but spaces and zero-width characters (which belong inside words of some scripts). */
+const VISIBLE = /[^\s\u200B-\u200F\u2060\uFEFF]/;
 
 /**
  * Makes an untrusted file name safe to show in the interface. React already escapes HTML, so this
@@ -19,7 +21,7 @@ export function sanitizeDisplayName(name: string, fallback = 'Untitled file'): s
     .replace(/[\t\n\r]+/g, ' ')
     .replace(/\s{2,}/g, ' ')
     .trim();
-  return cleaned.length > 0 ? cleaned : fallback;
+  return VISIBLE.test(cleaned) ? cleaned : fallback;
 }
 
 /** Removes control and bidi-override characters while preserving line breaks and tabs. */

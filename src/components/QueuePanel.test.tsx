@@ -587,6 +587,37 @@ describe('rows for media from links', () => {
     expect(within(hall).getByRole('button', { name: 'Cancel import of hall' })).toBeEnabled();
   });
 
+  it('shows which website a recording is from and who made it', () => {
+    const hall = link('https://archive.org/details/hall', { status: 'ready' });
+    const metadata = {
+      filename: 'hall.mp3',
+      contentType: 'audio/mpeg',
+      totalBytes: 1,
+      lastModified: null,
+      finalDisplayUrl: null,
+      container: 'mp3',
+      details: {
+        platform: 'Internet Archive',
+        title: 'Town hall',
+        creator: 'City of Example',
+        webpageUrl: 'https://archive.org/details/hall',
+        durationSeconds: 60,
+        codec: 'mp3',
+        preparation: 'original' as const,
+      },
+    };
+    panel([
+      { ...hall, source: { ...hall.source!, metadata } },
+      link('https://example.com/direct.mp4', { status: 'ready' }),
+    ]);
+    const facts = (name: string) =>
+      [...row(name).querySelectorAll('.queue-row__facts > div')].map((fact) => fact.textContent);
+    expect(facts('hall')).toEqual(
+      expect.arrayContaining(['WebsiteInternet Archive', 'CreatorCity of Example']),
+    );
+    expect(facts('direct.mp4').join()).not.toMatch(/Website|Creator/);
+  });
+
   it('names the companion while the audio is transferred from it', () => {
     panel([
       link('https://archive.org/details/one', { status: 'connecting' }),

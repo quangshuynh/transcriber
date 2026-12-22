@@ -932,6 +932,11 @@
   color: var(--color-text-subtle);
 }
 
+.queue-row__facts dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .queue-row__track {
   display: flex;
   flex-wrap: wrap;
