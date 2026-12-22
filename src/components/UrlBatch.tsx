@@ -1,6 +1,8 @@
 import { CircleX, ListPlus } from 'lucide-react';
 import { useId, useMemo, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { announce } from '../lib/announcer';
+import { companionRequired } from '../lib/companion/errors';
+import type { CompanionSupport } from '../lib/companion/permission';
 import { parseUrlList, summarizeBatch, type BatchEntry } from '../lib/import/batch';
 import type { MediaSourceDescriptor } from '../lib/import/types';
 import type { UrlRules } from '../lib/import/url';
@@ -23,11 +25,23 @@ interface UrlBatchProps {
     autoTranscribe: boolean,
   ) => AddRemoteSummary;
   rules: UrlRules;
+  companion: { connected: boolean; support: CompanionSupport };
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
+}
+
+/** Marks the links that cannot be imported because the companion is not connected. */
+function requireCompanion(
+  entry: BatchEntry,
+  { connected, support }: UrlBatchProps['companion'],
+): BatchEntry {
+  if (connected || !entry.check.ok || entry.check.descriptor.provider !== 'companion') return entry;
+  const { classification } = entry.check.descriptor;
+  const source = classification.kind === 'companion-page' ? classification.sourceName : null;
+  return { ...entry, check: { ok: false, error: companionRequired(source, support) } };
 }
 
 /** A pasted line as it can be shown: sanitized and cut short. */
@@ -59,6 +73,7 @@ export function UrlBatch({
   onOpenChange,
   onImport,
   rules,
+  companion,
   textareaRef,
 }: UrlBatchProps) {
   const id = useId();
@@ -66,7 +81,11 @@ export function UrlBatch({
   const summaryId = `${id}-summary`;
   const transcribe = useRef(true);
   const [result, setResult] = useState<string | null>(null);
-  const entries = useMemo(() => parseUrlList(text, rules), [text, rules]);
+  const { connected, support } = companion;
+  const entries = useMemo(
+    () => parseUrlList(text, rules).map((entry) => requireCompanion(entry, { connected, support })),
+    [text, rules, connected, support],
+  );
   const summary = summarizeBatch(entries);
   const tooMany = summary.total > MAX_BATCH_LINKS;
   const problems = entries.filter((entry) => !entry.check.ok);

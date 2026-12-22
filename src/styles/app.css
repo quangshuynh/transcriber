@@ -530,7 +530,8 @@
   font-size: var(--text-base);
 }
 
-.prose ul {
+.prose ul,
+.prose ol {
   display: grid;
   gap: var(--space-2);
   padding-left: var(--space-5);
@@ -731,6 +732,95 @@
   font-size: var(--text-sm);
 }
 
+/* The optional companion: one quiet line until it is used. */
+.companion {
+  display: grid;
+  gap: var(--space-3);
+  border-top: 1px solid var(--color-divider);
+  padding-top: var(--space-4);
+}
+
+.companion__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-5);
+}
+
+.companion__status {
+  display: flex;
+  flex: 1 1 20rem;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.companion__icon {
+  flex: none;
+  margin-top: 0.2em;
+  color: var(--color-text-muted);
+}
+
+.companion__icon[data-tone='good'] {
+  color: var(--color-success);
+}
+
+.companion__icon[data-tone='bad'] {
+  color: var(--color-danger);
+}
+
+.companion__icon[data-spinning] {
+  color: var(--color-text);
+  animation: queue-spin 1.2s linear infinite;
+}
+
+.companion__title {
+  font-weight: var(--weight-medium);
+}
+
+.companion__text {
+  max-width: 44rem;
+  color: var(--color-text-subtle);
+}
+
+.companion__actions,
+.companion__field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.companion__form {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.companion__code {
+  flex: 0 1 11rem;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-base);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.companion__code[aria-invalid='true'] {
+  border-color: var(--color-danger);
+}
+
+.companion__port {
+  width: 5.5rem;
+  min-height: 2rem;
+  padding-inline: var(--space-3);
+}
+
+/* Part of the section above it, so without a line of its own. */
+.companion > .companion__help {
+  border-top: 0;
+  padding-top: 0;
+}
+
 .url-batch__form {
   padding-top: var(--space-4);
 }
@@ -877,6 +967,10 @@
 
 .notice__hint {
   color: var(--color-text-muted);
+}
+
+.notice__action {
+  margin-top: var(--space-2);
 }
 
 /* ---------- Responsive ---------- */

@@ -28,8 +28,16 @@ function queue(already: string[] = []) {
 function setup(already: string[] = []) {
   const onImport = queue(already);
   const user = userEvent.setup();
-  render(<UrlImport onImport={onImport} allowPrivateNetwork={false} compact={false} />);
-  return { onImport, user };
+  const element = (connected: boolean) => (
+    <UrlImport
+      onImport={onImport}
+      allowPrivateNetwork={false}
+      compact={false}
+      companion={{ connected, support: 'supported', onConnect: vi.fn() }}
+    />
+  );
+  const { rerender } = render(element(false));
+  return { onImport, user, connect: () => rerender(element(true)) };
 }
 
 async function openBatch(user: ReturnType<typeof userEvent.setup>) {

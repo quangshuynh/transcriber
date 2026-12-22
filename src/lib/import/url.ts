@@ -97,7 +97,7 @@ export function isPrivateHost(hostname: string): boolean {
 }
 
 /** Loopback hosts, which browsers treat as secure even over http. */
-function isLoopbackHost(hostname: string): boolean {
+export function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, '');
   return (
     host === 'localhost' ||

@@ -7,15 +7,11 @@ import {
   type CompanionAccess,
   type CompanionClient,
 } from './client';
-import type { CompanionFailure } from './protocol';
+import { isPort, type CompanionFailure } from './protocol';
 
 /** A call's result on its way from the worker to the page, where errors would lose their class. */
 export type CompanionResult =
   { ok: true; value: unknown } | { ok: false; failure: CompanionFailure };
-
-export function isPort(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 65536;
-}
 
 /** Checks the connection details that came with a request; none is fine, wrong ones are not. */
 export function parseCompanionAccess(value: unknown): CompanionAccess | null {

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { MediaSourceDescriptor } from '../lib/import/types';
 import { createRemoteItem, type AddRemoteSummary } from '../state/store';
-import { UrlImport } from './UrlImport';
+import { UrlImport, type CompanionAccessory } from './UrlImport';
 
 /** Accepts every link once, the way the queue does. */
 function queue() {
@@ -25,18 +25,29 @@ function queue() {
   );
 }
 
-function setup(options: { allowPrivateNetwork?: boolean } = {}) {
+function setup(
+  options: { allowPrivateNetwork?: boolean; companion?: Partial<CompanionAccessory> } = {},
+) {
   const onImport = queue();
+  const onConnect = vi.fn();
   const user = userEvent.setup();
-  render(
+  const element = (companion: Partial<CompanionAccessory> = {}) => (
     <UrlImport
       onImport={onImport}
       allowPrivateNetwork={options.allowPrivateNetwork ?? false}
       compact={false}
-    />,
+      companion={{ connected: false, support: 'supported', onConnect, ...companion }}
+    />
   );
+  const { rerender } = render(element(options.companion));
   const input = screen.getByRole('textbox', { name: 'Link to a video or audio file' });
-  return { onImport, user, input };
+  return {
+    onImport,
+    onConnect,
+    user,
+    input,
+    connect: () => rerender(element({ connected: true })),
+  };
 }
 
 describe('UrlImport', () => {

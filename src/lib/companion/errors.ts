@@ -1,6 +1,6 @@
-import { formatBytes } from '../format/bytes';
 import { sanitizeDisplayName } from '../text/sanitize';
 import type { ImportErrorInfo } from '../import/types';
+import type { CompanionSupport } from './permission';
 import type { CompanionFailure } from './protocol';
 
 interface Explanation {
@@ -170,7 +170,6 @@ export function needsConnection(error: ImportErrorInfo | null | undefined): bool
 /** Explains a failure of the companion: what happened, and what the user can do about it. */
 export function describeCompanionFailure(
   failure: Pick<CompanionFailure, 'code' | 'message' | 'retryable'>,
-  context: { maxFileBytes?: number } = {},
 ): ImportErrorInfo {
   const known = Object.hasOwn(EXPLANATIONS, failure.code) ? EXPLANATIONS[failure.code] : undefined;
   const explanation: Explanation = known ?? {
@@ -179,26 +178,30 @@ export function describeCompanionFailure(
       300,
     ),
   };
-  const limit =
-    failure.code === 'file-too-large' && context.maxFileBytes
-      ? ` (${formatBytes(context.maxFileBytes)})`
-      : '';
   return {
     code: `companion-${failure.code}`,
     ...explanation,
-    ...(limit ? { message: explanation.message.replace(/\.$/, `${limit}.`) } : {}),
     retryable: failure.retryable || STARTS_OVER.has(failure.code),
   };
 }
 
+const CONNECT: Record<CompanionSupport, string> = {
+  supported: 'The companion is an optional app that runs on your computer. Connect it to continue.',
+  safari: `Safari does not let websites connect to it. Use Chrome, Edge, or Firefox. ${UPLOAD_INSTEAD}`,
+  mobile: `The companion is an app for computers with Windows, macOS, or Linux. ${UPLOAD_INSTEAD}`,
+};
+
 /** Explains that a link is imported through the companion, which is not connected. */
-export function companionRequired(sourceName: string | null): ImportErrorInfo {
+export function companionRequired(
+  sourceName: string | null,
+  support: CompanionSupport = 'supported',
+): ImportErrorInfo {
   return {
     code: 'companion-required',
     message: sourceName
       ? `Recordings on ${sourceName} pages are imported through the companion, which is not connected.`
       : 'This link is imported through the companion, which is not connected.',
-    hint: 'The companion is an optional app that runs on your computer. Connect it to continue.',
+    hint: CONNECT[support],
     retryable: true,
   };
 }

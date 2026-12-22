@@ -1,3 +1,4 @@
+import { DEFAULT_COMPANION_PORT, isPort } from '../lib/companion/protocol';
 import { isModelId, type ModelId } from '../lib/models/registry';
 import type { DevicePreference } from '../lib/models/recommend';
 import { isWhisperLanguage } from '../lib/whisper/languages';
@@ -48,6 +49,8 @@ export interface Settings {
   importConcurrency: number;
   /** Allow importing from this device or the local network (blocked by default). */
   allowLocalNetworkImports: boolean;
+  /** Where the optional companion listens on this computer. */
+  companionPort: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -69,6 +72,7 @@ export const DEFAULT_SETTINGS: Settings = {
   exportSourceUrl: true,
   importConcurrency: 2,
   allowLocalNetworkImports: false,
+  companionPort: DEFAULT_COMPANION_PORT,
 };
 
 const MAX_PROMPT_LENGTH = 1000;
@@ -120,6 +124,7 @@ export function migrateSettings(raw: unknown): Settings {
   if (IMPORT_CONCURRENCY_CHOICES.includes(source.importConcurrency as number)) {
     settings.importConcurrency = source.importConcurrency as number;
   }
+  if (isPort(source.companionPort)) settings.companionPort = source.companionPort;
   if (typeof source.initialPrompt === 'string') {
     settings.initialPrompt = source.initialPrompt.slice(0, MAX_PROMPT_LENGTH);
   }

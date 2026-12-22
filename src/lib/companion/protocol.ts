@@ -20,6 +20,10 @@ export const PROTOCOL: ProtocolRange = { current: 1, minimum: 1 };
 
 export const DEFAULT_COMPANION_PORT = 28726;
 
+export function isPort(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 65536;
+}
+
 export interface CompanionHealth {
   service: 'transcriber-companion';
   version: string;

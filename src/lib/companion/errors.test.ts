@@ -37,11 +37,6 @@ describe('companion errors', () => {
     expect(describeCompanionFailure(failure('novel', 'x'.repeat(4000))).message).toHaveLength(300);
   });
 
-  it('says how large media may be, when that is known', () => {
-    const info = describeCompanionFailure(failure('file-too-large'), { maxFileBytes: 4e9 });
-    expect(info.message).toBe("This media is larger than the companion's limit (4 GB).");
-  });
-
   it('knows which failures connecting again can solve', () => {
     expect(needsConnection(companionRequired('Internet Archive'))).toBe(true);
     expect(needsConnection(describeCompanionFailure(failure('no-answer')))).toBe(true);
