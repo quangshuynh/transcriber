@@ -195,10 +195,10 @@ the companion's processes uses.
 
 The browser test "hands over a recording of three hours without holding it in memory"
 (`tests/e2e/companion.spec.ts`) looks at the other side, as described in
-[Importing from links](#importing-from-links). In headless Chromium 159, a WAV recording of three
-hours (345.6 MB) went from the media server through the companion into the private file system in
-8.3 s. The page retained at most 9.0 MB, 0.5 MB more than before the import, and the import worker
-3.0 MB (55 samples).
+[Importing from links](#importing-from-links). In four runs, in headless Chromium 159 and Chrome 159, a
+WAV recording of three hours (345.6 MB) went from the media server through the companion into the
+private file system in 6.5 to 8.3 s. The page retained at most 8.7 to 10.0 MB, 0.3 to 1.6 MB more than
+before the import, and the import worker 3.0 to 4.2 MB (45 to 55 samples).
 
 ## Timestamp accuracy across formats
 
