@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from .config import LOOPBACK, Config
-from .tools import FFmpeg
+from .tools import FFmpeg, describe_ffmpeg
 
 
 def format_bytes(count: float) -> str:
@@ -32,14 +32,13 @@ class Console:
     def started(self, config: Config, port: int, yt_dlp: str, ffmpeg: FFmpeg | None) -> None:
         from . import __version__
 
-        found = ffmpeg.version if ffmpeg else "not found: audio files work, video files need it"
         lines = [
             f"Transcriber companion {__version__}",
             "",
             f"  Address    http://{LOOPBACK}:{port} (this computer only)",
             f"  Websites   {', '.join(sorted(config.origins))}",
             f"  yt-dlp     {yt_dlp}",
-            f"  FFmpeg     {found}",
+            f"  FFmpeg     {describe_ffmpeg(ffmpeg)}",
             f"  Workspace  {config.workspace}",
             "",
             "To connect, open Transcriber in your browser, choose Import from URL, and select",

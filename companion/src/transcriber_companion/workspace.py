@@ -60,6 +60,12 @@ class ImportFolder:
     def files(self) -> list[Path]:
         return [entry for entry in self.path.iterdir() if entry.name != _MANIFEST]
 
+    def rename(self, file: Path, to: Path) -> None:
+        self.owned(file).replace(self.file(to.name))
+
+    def discard(self, file: Path) -> None:
+        self.owned(file).unlink()
+
     def write_manifest(self, manifest: dict[str, object]) -> None:
         """Records what this folder holds, replacing the old record in one step."""
         draft = self.path / f"{_MANIFEST}.new"

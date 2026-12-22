@@ -24,7 +24,7 @@ from .config import (
 from .console import Console, format_bytes
 from .logs import configure_logging
 from .server import StartError, bind_loopback, running_elevated, serve
-from .tools import find_ffmpeg, yt_dlp_version
+from .tools import describe_ffmpeg, find_ffmpeg, yt_dlp_version
 
 DEFAULTS = Config()
 
@@ -129,14 +129,13 @@ def _run(options: argparse.Namespace) -> int:
 
 
 def _check(options: argparse.Namespace) -> int:
-    ffmpeg = find_ffmpeg(options.ffmpeg)
     nearest = next(
         folder for folder in (options.workspace, *options.workspace.parents) if folder.is_dir()
     )
     print(f"Companion  {__version__}")
     print(f"Python     {platform.python_version()}")
     print(f"yt-dlp     {yt_dlp_version()}")
-    print(f"FFmpeg     {ffmpeg.version if ffmpeg else 'not found: video files need it'}")
+    print(f"FFmpeg     {describe_ffmpeg(find_ffmpeg(options.ffmpeg))}")
     print(f"Workspace  {options.workspace} ({format_bytes(shutil.disk_usage(nearest).free)} free)")
     bind_loopback(options.port).close()
     print(f"Port       {options.port} is available")

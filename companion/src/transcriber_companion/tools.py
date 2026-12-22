@@ -21,6 +21,10 @@ class FFmpeg:
     version: str
 
 
+def describe_ffmpeg(ffmpeg: FFmpeg | None) -> str:
+    return ffmpeg.version if ffmpeg else "not found: common formats work, others need it"
+
+
 def yt_dlp_version() -> str:
     # Read from the package metadata: importing yt-dlp takes a second, and only the retrieval
     # process needs it.
