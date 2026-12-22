@@ -300,6 +300,15 @@ async def _write(
     return seconds
 
 
+def _make_way(target: Path) -> None:
+    """Deletes what an earlier attempt left.
+
+    An FFmpeg that outlived a crash of the companion may still be writing it. It then goes on with a
+    file nobody sees, instead of in the middle of the new one.
+    """
+    target.unlink(missing_ok=True)
+
+
 def _signature(source: Path) -> Container | None:
     with source.open("rb") as file:
         return recognize(file.read(SIGNATURE_BYTES))
@@ -352,6 +361,7 @@ async def prepare(
     if ffmpeg is None or plan.preparation == "original":
         folder.rename(source, target)
     else:
+        _make_way(target)
         try:
             duration = await _write(ffmpeg, folder, source, target, plan, on_progress)
         except TimeoutError:

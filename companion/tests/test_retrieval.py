@@ -78,6 +78,13 @@ def one(tmp_path: Path, media: MediaServer) -> Import:
     return Import(tmp_path, media)
 
 
+def start_with(change: str) -> list[str]:
+    """The command of the retrieval process, which first changes something about its world."""
+    main = "from transcriber_companion.retrieval_worker import main\nmain()\n"
+    python = retrieval._command()
+    return [*python[: python.index("-m")], "-c", change + main]
+
+
 def refusals(parent: Path, media: MediaServer, paths: Iterable[str]) -> dict[str, ErrorCode | str]:
     """Tries many links at once, and says how each was refused."""
     several = asyncio.Semaphore(6)
@@ -124,13 +131,10 @@ def test_requests_are_honest_and_carry_nothing_personal(one: Import) -> None:
 @pytest.mark.security
 def test_it_never_pretends_to_be_elsewhere(one: Import, monkeypatch: pytest.MonkeyPatch) -> None:
     """For websites limited to some countries, yt-dlp would make up an address in one of them."""
-    script = (
-        "from yt_dlp.extractor.generic import GenericIE\n"
-        "GenericIE._GEO_COUNTRIES = ['US']\n"
-        "from transcriber_companion.retrieval_worker import main\n"
-        "main()\n"
+    command = start_with(
+        "from yt_dlp.extractor.generic import GenericIE\nGenericIE._GEO_COUNTRIES = ['US']\n"
     )
-    monkeypatch.setattr(retrieval, "_command", lambda: [sys.executable, "-c", script])
+    monkeypatch.setattr(retrieval, "_command", lambda: command)
     one.run("/media/speech.mp3?check=region")
     requests = one.media.seen("/media/speech.mp3?check=region")
     assert requests
@@ -276,15 +280,10 @@ def test_a_busy_windows_does_not_get_in_the_way(
     one: Import, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Python then runs a system command instead, which the guard must not mistake for yt-dlp's."""
-    script = (
-        "import platform\n"
-        "def too_busy(*_):\n"
-        "    raise OSError\n"
-        "platform._wmi_query = too_busy\n"
-        "from transcriber_companion.retrieval_worker import main\n"
-        "main()\n"
+    command = start_with(
+        "import platform\ndef too_busy(*_):\n    raise OSError\nplatform._wmi_query = too_busy\n"
     )
-    monkeypatch.setattr(retrieval, "_command", lambda: [sys.executable, "-c", script])
+    monkeypatch.setattr(retrieval, "_command", lambda: command)
     assert one.run("/media/speech.mp3").read_bytes() == SPEECH
 
 

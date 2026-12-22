@@ -6,6 +6,7 @@ import asyncio
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -273,6 +274,16 @@ def test_cancelling_stops_ffmpeg(ffmpeg: FFmpeg, lecture: ImportFolder) -> None:
     target.unlink()
     assert size < 100_000_000
     assert (lecture.path / SOURCE).exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends FFmpeg with the companion.")
+def test_a_leftover_ffmpeg_cannot_spoil_the_sound(ffmpeg: FFmpeg, folder: ImportFolder) -> None:
+    """After a crash it may still be writing when the restarted companion tries again."""
+    with (folder.path / "audio.flac").open("wb") as leftover:
+        file, audio = prepared(ffmpeg, folder, FIXTURES / "sample.avi")
+        leftover.write(b"\0" * 1_000_000)
+        leftover.flush()
+        assert file.stat().st_size == audio.bytes
 
 
 def test_signatures_match_the_ones_the_website_knows() -> None:
