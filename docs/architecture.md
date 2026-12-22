@@ -7,6 +7,10 @@ are model downloads from the Hugging Face Hub (made once per model and then serv
 browser's cache) and, when the user imports from a link, the download of that file straight from
 the website it points to.
 
+One part is not in the browser, and optional: [the companion](companion.md), a program that users can
+run on their own computer to retrieve recordings a web page may not download. Nothing on this page
+depends on it.
+
 ## Overview
 
 ```text
@@ -28,7 +32,8 @@ the website it points to.
 - **Media worker.** Inspects files and extracts audio. Each job gets its own worker, which is
   terminated when the job ends or is cancelled, so a stuck decoder can never hold up the page.
 - **Import worker.** Downloads media from links into the browser's private file system (see
-  [Importing from links](#importing-from-links)). It starts with the first import.
+  [Importing from links](#importing-from-links)), and speaks to the companion if there is one. It
+  starts with the first import, or when the user connects the companion.
 - **Inference worker.** Loads the model once and keeps it between jobs. It falls back from the GPU
   to the CPU when WebGPU is missing, the GPU runs out of memory, or the device is lost. It handles
   one request at a time: a cancelled window can still be finishing, so the next one waits for it.
@@ -149,10 +154,12 @@ or a proxy.
   X/Twitter, Instagram, TikTok, Facebook, Reddit, Vimeo, Twitch, and SoundCloud are explained as
   pages rather than media files, and nothing is requested from those sites. Anything else is
   treated as a possible direct link: the file extension is only a hint.
-- **Providers.** A link is handed to the first provider that handles its classification. The
-  only provider today downloads direct media links; others (such as a local companion app or a
-  browser extension) could be added to the registry in `src/lib/import/providers.ts`, and the
-  queue only ever receives the retrieved file.
+- **Providers.** A link is handed to the first provider that handles its classification, listed in
+  `src/lib/import/providers.ts`. `direct` downloads the file itself, as described here. `companion`
+  has [the companion](companion.md#from-a-link-to-a-transcript) retrieve it: pages on Internet Archive
+  and Wikimedia Commons, and, when the user asks for it, direct links the browser could not download.
+  Whichever provider fetched it, the queue only ever receives the retrieved file, through the same
+  storage, checks, limits, and controls.
 - **One request per attempt.** The download is a single `GET` with `credentials: 'omit'`,
   `referrerPolicy: 'no-referrer'`, and `cache: 'no-store'`; there is no `HEAD` request, so hosts
   that reject `HEAD` work. HTTP statuses are explained (sign-in required, access denied, not
@@ -320,17 +327,19 @@ rendered as text, never as HTML, with control and bidirectional-override charact
 
 ## Testing
 
-| Layer           | Location                       | What it covers                                                                                                  |
-| --------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| Unit            | `src/**/*.test.ts(x)`          | Pure logic, components, storage, controller                                                                     |
-| Queue           | `src/services/*.test.ts`       | Scheduling, pause, stop, cancel, retry, reload recovery, duplicate and late worker messages (simulated model)   |
-| Integration     | `tests/integration`            | Real decoding, the runner, the whole job pipeline                                                               |
-| Smoke tests     | `tests/smoke`                  | Real Whisper inference in Node, including a queue of three recordings                                           |
-| End-to-end      | `tests/e2e`, `tests/browser`   | Production build in Chromium with the real model and workers, including queues                                  |
-| URL imports     | `tests/e2e/url-import.spec.ts` | Imports from a local media server that misbehaves on request, with the real model; an hour-long import's memory |
-| Long recordings | `tests/e2e/queue-long.spec.ts` | On request (`E2E_LONG_MEDIA`): a queue of long recordings with the real model                                   |
-| GPU             | `playwright.config.ts`         | On request (`E2E_GPU=1`): the queue tests on the GPU in the installed Chrome                                    |
-| Benchmark       | `bench`                        | Multi-hour recordings: memory, speed, completeness                                                              |
+| Layer                 | Location                       | What it covers                                                                                                  |
+| --------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Unit                  | `src/**/*.test.ts(x)`          | Pure logic, components, storage, controller                                                                     |
+| Queue                 | `src/services/*.test.ts`       | Scheduling, pause, stop, cancel, retry, reload recovery, duplicate and late worker messages (simulated model)   |
+| Integration           | `tests/integration`            | Real decoding, the runner, the whole job pipeline                                                               |
+| Smoke tests           | `tests/smoke`                  | Real Whisper inference in Node, including a queue of three recordings                                           |
+| End-to-end            | `tests/e2e`, `tests/browser`   | Production build in Chromium with the real model and workers, including queues                                  |
+| URL imports           | `tests/e2e/url-import.spec.ts` | Imports from a local media server that misbehaves on request, with the real model; an hour-long import's memory |
+| Companion             | `companion/tests`              | The companion by itself: real processes, yt-dlp, and FFmpeg against a local web server; every threat considered |
+| Website and companion | `tests/e2e/companion.spec.ts`  | On request (`E2E_COMPANION=1`) and in CI: the site at its production address, a real companion, the real model  |
+| Long recordings       | `tests/e2e/queue-long.spec.ts` | On request (`E2E_LONG_MEDIA`): a queue of long recordings with the real model                                   |
+| GPU                   | `playwright.config.ts`         | On request (`E2E_GPU=1`): the queue tests on the GPU in the installed Chrome                                    |
+| Benchmark             | `bench`                        | Multi-hour recordings: memory, speed, completeness                                                              |
 
 The queue tests that simulate the model (to make duplicate or late messages, failures, and reloads
 happen on cue) are separate from the end-to-end tests, which run the real model and are never

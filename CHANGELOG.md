@@ -4,6 +4,51 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - Unreleased
+
+An optional companion for the user's own computer: it retrieves recordings that a browser cannot
+download by itself and hands them to the queue, where they are transcribed in the browser as before.
+Files, direct links, and everything else work without it.
+
+### Added
+
+- **The companion** (`companion/`), a small Python app for Windows, macOS, and Linux that uses yt-dlp
+  and FFmpeg. `start.cmd` and `start.sh` install it into its own folder, in exact versions with
+  checksums, and start it. `check` shows what was found, `clean` deletes its temporary files, and
+  `fetch` saves the sound of a link to a file, for browsers that cannot connect.
+- Imports from pages on Internet Archive and Wikimedia Commons, from direct links whose website does
+  not allow downloads from other sites (**Retry with companion**), and from files in formats browsers
+  cannot read, such as AVI.
+- **Connect companion**, under Import from URL: the browser asks for its permission, and the
+  companion shows a code to type on the page. The page says whether the companion is connected, not
+  running, blocked by the browser, too old, or too new, and how to set it up. It looks for the
+  companion on its own only where the browser already allows it.
+- Only the sound is handed over. It stays as it is where browsers can decode it, is copied out of
+  videos without encoding it again, and is converted to FLAC, which loses nothing, otherwise.
+- New statuses with real progress: Waiting for companion, Retrieving details, Retrieving audio,
+  Preparing audio, and Transferring audio. Interrupted retrievals continue where they stopped, and
+  items that wait for a connection continue once there is one.
+- The title of the recording becomes the transcript's heading and file name. Markdown, plain text,
+  and JSON exports also name the website and the creator, and JSON how the sound was prepared.
+  **Source link** in the export options leaves all of this out.
+- The companion's port can be changed, for when the usual one is taken: with `--port`, and on the page
+  under Set up the companion.
+
+### Security
+
+- The companion listens on `127.0.0.1` only, answers one website, and that only after the user typed
+  its code. Requests are checked for their host, origin, and session, and limited in size and number.
+- It opens `https:` links of its listed sources only. The address of every connection is checked when
+  it is made, so neither redirects nor changing DNS answers lead to private networks.
+- It uses no cookies or accounts, starts other programs without a shell, limits their memory, and
+  refuses to run as administrator or root.
+- [docs/companion.md](docs/companion.md#security) describes the threats considered, the test for each,
+  and what remains.
+
+### Changed
+
+- The privacy explanation covers the companion.
+
 ## [2.0.0] - Unreleased
 
 Import video and audio from links: paste a direct link to a media file, and it is downloaded

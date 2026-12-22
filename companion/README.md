@@ -24,18 +24,21 @@ no option to work around such limits, and never uses your cookies or accounts.
 ## Requirements
 
 - Windows, macOS, or Linux, and a current **Chrome, Edge, or Firefox**. Safari cannot connect; see
-  [Safari](#safari).
+  [Safari](#safari). [Which of these have been tested](../docs/companion.md#what-has-been-tested) is
+  listed separately.
 - [Python](https://www.python.org/downloads/) 3.11 or newer.
 - [FFmpeg](https://ffmpeg.org/download.html), recommended. Without it, files your browser can read
   still work, but whole videos are handed over instead of only their sound, and other formats (AVI,
   Windows Media, AIFF, and so on) cannot be imported.
 
-| System         | Install both                                                            |
-| -------------- | ----------------------------------------------------------------------- |
-| Windows        | `winget install Python.Python.3.13 Gyan.FFmpeg`, then open a new window |
-| macOS          | `brew install python ffmpeg`                                            |
-| Debian, Ubuntu | `sudo apt install python3 python3-venv ffmpeg`                          |
-| Fedora         | `sudo dnf install python3 ffmpeg-free`                                  |
+| System                             | Install both                                                            |
+| ---------------------------------- | ----------------------------------------------------------------------- |
+| Windows                            | `winget install Python.Python.3.13 Gyan.FFmpeg`, then open a new window |
+| macOS, with [Homebrew][brew]       | `brew install python ffmpeg`                                            |
+| Debian 12, Ubuntu 24.04, and newer | `sudo apt install python3 python3-venv ffmpeg`                          |
+| Fedora                             | `sudo dnf install python3 ffmpeg-free`                                  |
+
+[brew]: https://brew.sh
 
 ## Install and start
 
@@ -45,21 +48,34 @@ no option to work around such limits, and never uses your cookies or accounts.
    - **Windows:** double-click `start.cmd`.
    - **macOS and Linux:** run `./start.sh` in a terminal.
 
-The first start installs the companion into the folder `companion/.venv`. That downloads about
-10 MB from [pypi.org](https://pypi.org), in the exact versions listed in
+The first start installs the companion into the folder `companion/.venv`, which takes about a
+minute. It downloads about 10 MB from [pypi.org](https://pypi.org), in the exact versions listed in
 [`requirements.lock`](requirements.lock), and checks every file against its checksum. Nothing is
 installed anywhere else, and administrator rights are neither needed nor accepted.
 
 The window then shows the address the companion listens on. Leave it open while you import.
 **Ctrl+C** stops the companion.
 
+```text
+Transcriber companion 2.1.0
+
+  Address    http://127.0.0.1:28726 (this computer only)
+  Websites   https://quangshuynh.github.io
+  yt-dlp     2026.12.12
+  FFmpeg     8.1.2
+  Workspace  C:\Users\you\AppData\Local\Transcriber Companion\workspace
+```
+
 ## Connect the website
 
 1. Open [Transcriber](https://quangshuynh.github.io/transcriber/), choose **Import from URL**, and
    select **Connect companion**.
-2. Your browser asks whether the site may access apps and services on this device. Choose **Allow**.
-   Chrome, Edge, and Firefox ask this before any website may talk to a program on your computer.
+2. Your browser asks whether the site may access other apps and services on this device. Choose
+   **Allow**. Browsers ask this before a website may talk to a program on your computer. Firefox
+   asks again the next day, unless you tick **Remember my choice for this site**.
 3. The companion's window shows a code. Type it on the website.
+
+![The website asks for the code that the companion shows](../docs/screenshots/companion-connect-light.png)
 
 The code proves that you are sitting at this computer and want this website to connect. The
 connection lasts until you choose **Disconnect**, close the browser tab, or stop the companion, and
@@ -89,7 +105,7 @@ browser.
 | `check`               | Shows versions, whether FFmpeg was found, and whether the port is free   |
 | `clean`               | Deletes all temporary files                                              |
 | `fetch --output FILE` | Saves the audio of one link to a file                                    |
-| `--port 28726`        | Another port. Enter the same one on the website                          |
+| `--port 28726`        | The port. Enter the same one [on the website](#the-port)                 |
 | `--workspace FOLDER`  | Another folder for temporary files. It must be empty or not exist yet    |
 | `--ffmpeg PATH`       | Where FFmpeg is, when it is not found by itself                          |
 | `--imports-at-once 2` | 1 to 4                                                                   |
@@ -131,22 +147,24 @@ The website tells you when your companion is too old for it, and keeps working w
 **The website cannot find the companion.**
 
 - Is its window open, and does it show an address? If it shows an error, that says what to do.
-- Does the website use the same port? You can change it under **Connect companion**.
-- Did the browser ask for permission, and was it blocked? Select the icon to the left of the address,
-  and allow access to **apps on device** (Chrome, Edge) or **device apps and services** (Firefox).
-  Then reload the page.
+- Do both use the same [port](#the-port)?
+- Did you once choose **Block**? Select the icon to the left of the address. Chrome lists the
+  permission as **Apps on device**, Firefox as **Access this device**. Allow it, or remove the entry,
+  then reload the page.
 - Company-managed browsers may forbid this access altogether.
 - Browser extensions that block requests to the local network also block the companion.
 
-**“Port 28726 is in use.”** The companion may already be running in another window. Otherwise start
-it with `--port 28800`, for example, and enter that on the website.
+<a id="the-port"></a>**“Port 28726 is in use.”** The companion may already be running in another
+window. Otherwise start it with `--port 28800`, for example, and enter that number on the website:
+it is at the end of **Import from URL**, under **Set up the companion**.
 
-**“This link leads to a private network.”** The companion only opens public addresses. Some VPN and
-proxy programs answer every name with a made-up address, such as 198.18.0.1; the companion then
-refuses all links until that is switched off. It does not use the system's proxy settings.
+**“This link leads to a private network, which the companion never opens.”** The companion only opens
+public addresses. Some VPN and proxy programs answer every name with a made-up address, such as
+198.18.0.1; the companion then refuses all links until that is switched off. It does not use the
+system's proxy settings.
 
-**“This format needs FFmpeg.”** Install it, then restart the companion. If `check` does not find it,
-pass its path with `--ffmpeg`.
+**“This media has to be converted first, and the companion needs FFmpeg for that.”** Install FFmpeg,
+then restart the companion. If `check` does not find it, pass its path with `--ffmpeg`.
 
 **“The website did not deliver this media,”** for links that used to work. [Update](#update) first.
 
@@ -167,18 +185,22 @@ protect against, and the protocol it speaks.
 
 ## Development
 
-The checks need [the development packages](requirements-dev.lock) in an environment of their own:
+The checks need [the development packages](requirements-dev.lock). They get an environment of their
+own, because the start script manages `.venv`:
 
 ```sh
-python -m venv .venv
-.venv/bin/python -m pip install --require-hashes -r requirements-dev.lock
-.venv/bin/python -m pip install --no-deps --no-build-isolation --editable .
+python -m venv .venv-dev
+source .venv-dev/bin/activate       # Windows: .venv-dev\Scripts\activate
+python -m pip install --require-hashes -r requirements-dev.lock
+python -m pip install --no-deps --no-build-isolation --editable .
 ```
 
-On Windows, use `.venv\Scripts\python` instead of `.venv/bin/python`. Then:
+Then, in this folder:
 
 ```sh
-ruff check . && ruff format --check . && mypy
+ruff check .
+ruff format --check .
+mypy
 pytest                  # everything that needs no internet
 pytest -m security      # the threat model's regression tests
 pytest -m live          # the real websites; run this after updating yt-dlp

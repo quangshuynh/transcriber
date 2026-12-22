@@ -42,6 +42,7 @@ markers = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = [".venv-dev"]
 src = ["src", "tests"]
 target-version = "py311"
 

@@ -4,7 +4,7 @@ test-results
 playwright-report
 blob-report
 node_modules
-.venv
+.venv*
 .mypy_cache
 .pytest_cache
 .ruff_cache
