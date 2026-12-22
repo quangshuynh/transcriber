@@ -88,3 +88,7 @@ threat and [what remains](docs/companion.md#what-it-does-not-protect-against).
   page. Some browsers add their own protections against websites reaching the local network. The
   companion checks the address of every connection instead, and has neither gap.
 - Like any website, the integrity of the code depends on GitHub Pages and the repository.
+- Browsers treat everything published at `https://quangshuynh.github.io` as one website. Other
+  projects of the same owner there could read what Transcriber stores in the browser, share its
+  permission to contact the companion, and use a companion that is connected in the same tab.
+  [The roadmap](docs/roadmap.md#an-address-of-its-own) compares free addresses that would separate it.

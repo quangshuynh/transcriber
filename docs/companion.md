@@ -375,8 +375,12 @@ other websites, the media it retrieves, and even its own website may misbehave.
   port, and a code that is entered while the website still uses the old port goes to their program. The
   message about the port therefore asks to change it on the website before connecting.
 - **Other pages of the same website address.** For browsers, `https://quangshuynh.github.io` is one
-  website, whatever projects are published below it. All of them may ask to be paired, and one that is
-  opened in a connected tab could read its session.
+  website, whatever projects are published below it. All of them share its permission to contact the
+  companion and may ask to be paired, and one that is opened in a connected tab could read its
+  session. They can also read what Transcriber stores in the browser, such as saved transcripts. This
+  cannot be prevented from within a page. Only the owner of the address can publish there, so it
+  matters if one of those projects has a flaw or is taken over. The way out is an address that
+  Transcriber has to itself; [the roadmap](roadmap.md#an-address-of-its-own) compares free ones.
 - **Devices at home with a public IPv6 address** look like any other server on the internet. A link
   could make the companion open a connection to one, but it reads nothing unless the device has a valid
   certificate for the name in the link.
@@ -390,8 +394,10 @@ other websites, the media it retrieves, and even its own website may misbehave.
   a second instead and ends a process above the limit, so one can use more for a moment.
 - **After a crash on macOS or Linux**, an FFmpeg run that had begun goes on to the end of its file.
   The result is not used.
-- **The website a link leads to** learns the user's internet address and that yt-dlp is asking, as
-  with any download.
+- **The website a link leads to** learns the user's internet address, as with any download, and that
+  the companion is asking: requests are signed
+  `Transcriber-Companion/2.1.0 (https://github.com/quangshuynh/transcriber) yt-dlp/…`. This is the
+  same for everyone and names no person.
 
 ### What can get in the way
 

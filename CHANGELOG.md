@@ -41,7 +41,8 @@ Files, direct links, and everything else work without it.
 - It opens `https:` links of its listed sources only. The address of every connection is checked when
   it is made, so neither redirects nor changing DNS answers lead to private networks.
 - It uses no cookies or accounts, starts other programs without a shell, limits their memory, and
-  refuses to run as administrator or root.
+  refuses to run as administrator or root. To websites it gives its name, version, and this project's
+  address, and nothing about the user.
 - [docs/companion.md](docs/companion.md#security) describes the threats considered, the test for each,
   and what remains.
 
