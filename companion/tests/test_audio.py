@@ -13,8 +13,10 @@ from pathlib import Path
 import pytest
 
 from media import FIXTURES
+from transcriber_companion import audio
 from transcriber_companion.audio import inspect, prepare, recognize
 from transcriber_companion.errors import CompanionError, ErrorCode
+from transcriber_companion.processes import confined_process
 from transcriber_companion.protocol import AudioInfo
 from transcriber_companion.retrieval_worker import SOURCE
 from transcriber_companion.tools import FFmpeg, find_ffmpeg
@@ -50,16 +52,25 @@ def prepared(
     folder: ImportFolder,
     source: Path | None = None,
     on_progress: Callable[[float, int], None] = ignore,
+    max_bytes: int = 10**9,
 ) -> tuple[Path, AudioInfo]:
     """Prepares a file; without one, what a test already put in the folder."""
     if source is not None:
         shutil.copyfile(source, folder.path / SOURCE)
-    return asyncio.run(prepare(ffmpeg, folder, folder.path / SOURCE, on_progress=on_progress))
+    work = prepare(
+        ffmpeg, folder, folder.path / SOURCE, max_bytes=max_bytes, on_progress=on_progress
+    )
+    return asyncio.run(work)
 
 
-def refusal(ffmpeg: FFmpeg | None, folder: ImportFolder, source: Path | None = None) -> ErrorCode:
+def refusal(
+    ffmpeg: FFmpeg | None,
+    folder: ImportFolder,
+    source: Path | None = None,
+    max_bytes: int = 10**9,
+) -> ErrorCode:
     with pytest.raises(CompanionError) as refused:
-        prepared(ffmpeg, folder, source)
+        prepared(ffmpeg, folder, source, max_bytes=max_bytes)
     assert [file.name for file in folder.files()] == [SOURCE]  # Kept for another attempt.
     return refused.value.code
 
@@ -246,6 +257,43 @@ def test_progress_is_measured(ffmpeg: FFmpeg, lecture: ImportFolder) -> None:
     assert audio.duration_seconds == pytest.approx(3600, abs=1)
 
 
+@pytest.mark.security
+def test_a_small_file_cannot_turn_into_days_of_silence(
+    ffmpeg: FFmpeg, folder: ImportFolder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two seconds of sound, the second one more than a day after the first."""
+    late = "asetpts=PTS+gte(T\\,1)*100000/TB"
+    gap = folder.path / "gap.mkv"
+    make(ffmpeg, gap, "-f", "lavfi", "-i", "sine=d=2", "-af", late, "-c", "ac3")
+    folder.rename(gap, folder.path / SOURCE)
+    assert (folder.path / SOURCE).stat().st_size < 100_000
+    monkeypatch.setattr(audio, "MAX_SECONDS", 600)
+    assert refusal(ffmpeg, folder) is ErrorCode.FILE_TOO_LARGE
+
+
+@pytest.mark.security
+def test_what_ffmpeg_writes_is_limited(ffmpeg: FFmpeg, lecture: ImportFolder) -> None:
+    assert refusal(ffmpeg, lecture, max_bytes=1_000_000) is ErrorCode.FILE_TOO_LARGE
+
+
+@pytest.mark.security
+def test_ffmpeg_that_gets_nowhere_is_given_up_on(
+    ffmpeg: FFmpeg, folder: ImportFolder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It reports twice a second, whether or not there is any progress."""
+    report = "print('out_time_us=5\\ntotal_size=5\\nprogress=continue', flush=True)"
+    stuck = [sys.executable, "-c", f"import time\nwhile True:\n {report}\n time.sleep(0.05)"]
+    monkeypatch.setattr(
+        audio,
+        "confined_process",
+        lambda command, **options: confined_process(
+            stuck if "-progress" in command else command, **options
+        ),
+    )
+    monkeypatch.setattr(audio, "STALL_SECONDS", 0.5)
+    assert refusal(ffmpeg, folder, FIXTURES / "sample.avi") is ErrorCode.PREPARATION_FAILED
+
+
 def test_a_full_disk_stops_ffmpeg(ffmpeg: FFmpeg, lecture: ImportFolder) -> None:
     def full(_seconds: float, _size: int) -> None:
         raise CompanionError(ErrorCode.STORAGE_FULL)
@@ -253,7 +301,8 @@ def test_a_full_disk_stops_ffmpeg(ffmpeg: FFmpeg, lecture: ImportFolder) -> None
     with pytest.raises(CompanionError) as stopped:
         prepared(ffmpeg, lecture, on_progress=full)
     assert stopped.value.code is ErrorCode.STORAGE_FULL
-    (lecture.path / "audio.flac").unlink()  # Windows refuses this while FFmpeg still runs.
+    # Windows would not have let go of the unfinished audio while FFmpeg still runs.
+    assert [file.name for file in lecture.files()] == [SOURCE]
 
 
 def test_cancelling_stops_ffmpeg(ffmpeg: FFmpeg, lecture: ImportFolder) -> None:
@@ -261,7 +310,8 @@ def test_cancelling_stops_ffmpeg(ffmpeg: FFmpeg, lecture: ImportFolder) -> None:
 
     async def cancel_halfway() -> None:
         source = lecture.path / SOURCE
-        task = asyncio.create_task(prepare(ffmpeg, lecture, source, on_progress=ignore))
+        work = prepare(ffmpeg, lecture, source, max_bytes=10**9, on_progress=ignore)
+        task = asyncio.create_task(work)
         while not target.exists():
             assert not task.done()
             await asyncio.sleep(0.01)
@@ -270,10 +320,7 @@ def test_cancelling_stops_ffmpeg(ffmpeg: FFmpeg, lecture: ImportFolder) -> None:
             await task
 
     asyncio.run(cancel_halfway())
-    size = target.stat().st_size
-    target.unlink()
-    assert size < 100_000_000
-    assert (lecture.path / SOURCE).exists()
+    assert [file.name for file in lecture.files()] == [SOURCE]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows ends FFmpeg with the companion.")

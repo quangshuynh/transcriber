@@ -288,7 +288,13 @@ class Imports:
                 on_progress=received,
             )
         job.state = ImportState.PREPARING
-        _, job.audio = await prepare(self._ffmpeg, job.folder, source, on_progress=prepared)
+        _, job.audio = await prepare(
+            self._ffmpeg,
+            job.folder,
+            source,
+            max_bytes=self._config.max_file_bytes,
+            on_progress=prepared,
+        )
         job.state = ImportState.READY
 
     # Cleaning up.

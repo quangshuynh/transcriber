@@ -11,6 +11,8 @@ network, and formats that merely point to other files, such as playlists, are no
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +31,10 @@ log = get_logger("audio")
 
 PROBE_SECONDS = 60.0
 STALL_SECONDS = 120.0
-"""How long FFmpeg may go without reporting progress. It normally does so twice a second."""
+"""How long FFmpeg may go without getting any further."""
+
+MAX_SECONDS = 48 * 3600
+"""How much sound FFmpeg may write. A file of a few bytes can announce years of silence."""
 
 MAX_PROBE_BYTES = 1024**2
 MAX_SAMPLE_RATE = 48_000
@@ -272,6 +277,7 @@ async def _write(
     source: Path,
     target: Path,
     plan: _Plan,
+    max_bytes: int,
     on_progress: Callable[[float, int], None],
 ) -> float:
     """Lets FFmpeg carry out a plan. Returns how many seconds of audio it wrote."""
@@ -285,6 +291,7 @@ async def _write(
         *("-f", muxer, "-y", f"file:{target.name}"),
     ]
     seconds, size = 0.0, 0
+    reached, since = (seconds, size), time.monotonic()
     async with confined_process(command, folder=folder.path) as process:
         assert process.stdout is not None  # noqa: S101 - It was started with a pipe.
         while line := await asyncio.wait_for(process.stdout.readline(), STALL_SECONDS):
@@ -294,6 +301,13 @@ async def _write(
             elif name == "out_time_us" and value.isdecimal():
                 seconds = int(value) / 1_000_000
             elif name == "progress":
+                # It reports twice a second, also when it is stuck.
+                if (seconds, size) != reached:
+                    reached, since = (seconds, size), time.monotonic()
+                elif time.monotonic() - since > STALL_SECONDS:
+                    raise CompanionError(ErrorCode.PREPARATION_FAILED)
+                if seconds > MAX_SECONDS or size > max_bytes:
+                    raise CompanionError(ErrorCode.FILE_TOO_LARGE)
                 on_progress(seconds, size)
         if await process.wait() != 0:
             raise CompanionError(ErrorCode.PREPARATION_FAILED)
@@ -331,6 +345,7 @@ async def prepare(
     folder: ImportFolder,
     source: Path,
     *,
+    max_bytes: int,
     on_progress: Callable[[float, int], None],
 ) -> tuple[Path, AudioInfo]:
     """Replaces the retrieved file with the finished audio.
@@ -363,8 +378,13 @@ async def prepare(
     else:
         _make_way(target)
         try:
-            duration = await _write(ffmpeg, folder, source, target, plan, on_progress)
-        except TimeoutError:
-            raise CompanionError(ErrorCode.PREPARATION_FAILED) from None
+            duration = await _write(ffmpeg, folder, source, target, plan, max_bytes, on_progress)
+        except BaseException as error:
+            # Another attempt starts from the beginning, so this would only take up space.
+            with contextlib.suppress(OSError):
+                _make_way(target)
+            if isinstance(error, TimeoutError):
+                raise CompanionError(ErrorCode.PREPARATION_FAILED) from None
+            raise
         folder.discard(source)
     return folder.owned(target), _describe(target, plan, duration)

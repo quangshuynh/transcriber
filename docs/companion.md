@@ -230,16 +230,17 @@ workspace/
 There is never a full copy in memory: downloads, FFmpeg, and transfers work in pieces, and
 [measurements](benchmarks.md#importing-through-the-companion) with three-hour recordings confirm it.
 
-| Limit                            | Default  | Option              |
-| -------------------------------- | -------- | ------------------- |
-| One file                         | 4 GB     | `--max-file-gb`     |
-| Everything stored at a time      | 20 GB    | `--max-storage-gb`  |
-| Disk space that is left free     | 1 GB     | `--keep-free-gb`    |
-| Imports at a time                | 2        | `--imports-at-once` |
-| Imports known at a time          | 50       |                     |
-| Interrupted or unfetched imports | 6 hours  | `--retain-hours`    |
-| A website stays connected        | 12 hours | `--session-hours`   |
-| Memory of each child process     | 2 GB     |                     |
+| Limit                             | Default  | Option              |
+| --------------------------------- | -------- | ------------------- |
+| One file, also after a conversion | 4 GB     | `--max-file-gb`     |
+| Length of converted sound         | 48 hours |                     |
+| Everything stored at a time       | 20 GB    | `--max-storage-gb`  |
+| Disk space that is left free      | 1 GB     | `--keep-free-gb`    |
+| Imports at a time                 | 2        | `--imports-at-once` |
+| Imports known at a time           | 50       |                     |
+| Interrupted or unfetched imports  | 6 hours  | `--retain-hours`    |
+| A website stays connected         | 12 hours | `--session-hours`   |
+| Memory of each child process      | 2 GB     |                     |
 
 Space is checked before an import starts and every second while it is written.
 
@@ -349,7 +350,7 @@ other websites, the media it retrieves, and even its own website may misbehave.
 | Deleting the user's files                                                       | Only folders that are named and placed like the companion's imports are deleted, and only in a folder with its marker and while it holds the lock.                                                                                                                 | `test_workspace.py`                                       |
 | Media that refers to other files, such as playlists                             | FFmpeg may open files only, no network, and only container formats that hold their own media.                                                                                                                                                                      | `test_audio.py`                                           |
 | A retrieval process that was misled                                             | It may connect to public addresses and write in its own folder. It cannot start programs, wait for connections, or change other files. It uses none of the user's cookies and passwords, no plugins or JavaScript, and only the one extractor the link belongs to. | `test_retrieval.py`                                       |
-| Endless, huge, or compressed-to-explode downloads                               | Size limits apply while downloading. Child processes have a memory limit, and are ended when they fall silent.                                                                                                                                                     | `test_retrieval.py`, `test_audio.py`, `test_processes.py` |
+| Endless, huge, or compressed-to-explode downloads                               | Limits on size and length apply while downloading and converting. Child processes have a memory limit, and are ended when they get no further.                                                                                                                     | `test_retrieval.py`, `test_audio.py`, `test_processes.py` |
 | Too many requests or imports                                                    | Rate limits, two imports at a time, 50 in total, requests of at most 16 KB that have to arrive within ten seconds, and 64 connections, of which unused ones make room for new ones.                                                                                | `test_guard.py`, `test_imports.py`                        |
 | A full disk                                                                     | Checked before and during an import, which stops before less than 1 GB is free.                                                                                                                                                                                    | `test_workspace.py`, `test_imports.py`                    |
 | Programs that keep running                                                      | Cancelling ends a process together with everything it started. When the companion ends unexpectedly, so does the retrieval process, and on Windows FFmpeg as well.                                                                                                 | `test_retrieval.py`, `test_audio.py`                      |
