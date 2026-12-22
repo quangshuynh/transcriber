@@ -68,3 +68,102 @@ jobs:
             playwright-report
             test-results
           retention-days: 7
+
+  # The companion runs on people's own computers, so it is tested on the systems they use. Nothing
+  # here retrieves media from the internet: the tests bring their own server.
+  companion:
+    name: Companion on ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Python it supports, the newest, and what a new installation gets today.
+          - { system: 'Linux, Python 3.11', runner: ubuntu-latest, python: '3.11' }
+          - { system: 'Linux, Python 3.15', runner: ubuntu-latest, python: '3.15' }
+          - { system: 'Windows, Python 3.13', runner: windows-latest, python: '3.13' }
+          - { system: 'macOS, Python 3.15', runner: macos-latest, python: '3.15' }
+    defaults:
+      run:
+        shell: bash
+        working-directory: companion
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: companion/requirements-dev.lock
+      - name: Install FFmpeg
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg ;;
+            macOS) brew install ffmpeg ;;
+            Windows) choco install ffmpeg --yes --no-progress ;;
+          esac
+      # The way people start it: this installs the locked packages, then shows what it found.
+      - name: Start script
+        if: runner.os != 'Windows'
+        run: ./start.sh check
+      - name: Start script
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\start.cmd check
+      - name: Install the development packages
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r requirements-dev.lock
+          python -m pip install --no-deps --no-build-isolation --no-index --editable .
+      - run: ruff check .
+      - run: ruff format --check .
+      # Checks the parts that belong to this system.
+      - run: mypy
+      - name: Security regression tests
+        run: pytest -m "security and not live"
+      - name: Unit and integration tests
+        run: pytest -m "not security and not live"
+
+  companion-browser:
+    name: Browser tests with the real companion
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: npm ci
+      # Saved by the browser job, which also needs the second folder.
+      - name: Restore model files
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            .cache/e2e-models
+            .cache/transformers
+          key: models-${{ hashFiles('src/lib/models/manifest.json') }}
+      - run: npx playwright install --with-deps chromium
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
+      - name: Install the companion
+        run: ./companion/start.sh check
+      - name: End-to-end tests (the site at its production address, a real companion and model)
+        run: npx playwright test --project=companion
+        env:
+          E2E_COMPANION: 1
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-companion
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
