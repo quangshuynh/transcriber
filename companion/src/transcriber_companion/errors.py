@@ -28,6 +28,7 @@ class ErrorCode(StrEnum):
     TOO_MANY_IMPORTS = "too-many-imports"
     AUDIO_NOT_READY = "audio-not-ready"
     INVALID_LINK = "invalid-link"
+    INSECURE_LINK = "insecure-link"
     PRIVATE_ADDRESS = "private-address"
     UNSUPPORTED_SOURCE = "unsupported-source"
     NOT_MEDIA = "not-media"
@@ -75,6 +76,7 @@ _DESCRIPTIONS: dict[ErrorCode, _Description] = {
     ),
     ErrorCode.AUDIO_NOT_READY: _Description(409, "The audio is not ready yet.", retryable=True),
     ErrorCode.INVALID_LINK: _Description(422, "This is not a link the companion can use."),
+    ErrorCode.INSECURE_LINK: _Description(422, "Only secure https:// links can be imported."),
     ErrorCode.PRIVATE_ADDRESS: _Description(
         422, "This link leads to a private network, which the companion never opens."
     ),
