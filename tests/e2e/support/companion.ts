@@ -132,7 +132,8 @@ export const test = base.extend<{
         // The local server only answers requests to itself.
         const { host: _host, ...headers } = route.request().headers();
         const url = new URL(pathname + search, previewUrl).href;
-        await route.fulfill({ response: await route.fetch({ url, headers }) });
+        // It closes a connection that was idle for six seconds, maybe just as it is used again.
+        await route.fulfill({ response: await route.fetch({ url, headers, maxRetries: 3 }) });
       });
       // Firefox is started with this permission instead (see playwright.config.ts).
       if (localAccess && browserName === 'chromium') {
