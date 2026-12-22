@@ -208,6 +208,8 @@ class Retrieval:
             "extractor_retries": 1,
             "fixup": "never",
             "format": lambda context: [choose_file(context["formats"], self._max_bytes)],
+            # On by default: yt-dlp would send a made-up address from a country that has access.
+            "geo_bypass": False,
             # yt-dlp introduces itself. Pretending to be a browser would be dishonest, and
             # Wikimedia turns such requests away.
             "http_headers": {"User-Agent": f"yt-dlp/{version} (https://github.com/yt-dlp/yt-dlp)"},

@@ -121,6 +121,22 @@ def test_requests_are_honest_and_carry_nothing_personal(one: Import) -> None:
         assert not {"cookie", "authorization", "referer", "x-forwarded-for"} & headers.keys()
 
 
+@pytest.mark.security
+def test_it_never_pretends_to_be_elsewhere(one: Import, monkeypatch: pytest.MonkeyPatch) -> None:
+    """For websites limited to some countries, yt-dlp would make up an address in one of them."""
+    script = (
+        "from yt_dlp.extractor.generic import GenericIE\n"
+        "GenericIE._GEO_COUNTRIES = ['US']\n"
+        "from transcriber_companion.retrieval_worker import main\n"
+        "main()\n"
+    )
+    monkeypatch.setattr(retrieval, "_command", lambda: [sys.executable, "-c", script])
+    one.run("/media/speech.mp3?check=region")
+    requests = one.media.seen("/media/speech.mp3?check=region")
+    assert requests
+    assert not any("x-forwarded-for" in headers for headers in requests)
+
+
 def test_files_without_a_type_are_retrieved_too(one: Import) -> None:
     assert one.run("/media/speech.ogg").stat().st_size == (FIXTURES / "speech.ogg").stat().st_size
 
