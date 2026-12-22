@@ -55,8 +55,10 @@ def bind_loopback(port: int) -> socket.socket:
     except OSError as error:
         listener.close()
         raise StartError(
-            f"Port {port} is in use. The companion may already be running in another window;\n"
-            "otherwise start it with --port and enter the same port on the website."
+            f"Port {port} is in use. The companion may already be running in another window.\n"
+            "If it is not, start it with --port and another number, and enter that number on the\n"
+            f"website before you connect. Whatever uses port {port} now could read a code you\n"
+            "enter before that."
         ) from error
     return listener
 

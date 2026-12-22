@@ -105,8 +105,10 @@ def test_it_is_not_ready_without_disk_space(tmp_path: Path) -> None:
 def test_a_port_in_use_is_explained_and_never_shared(tmp_path: Path) -> None:
     with running(config_for(tmp_path)) as first:
         port = first.notifier.port
-        with pytest.raises(StartError, match=f"Port {port} is in use"):
+        with pytest.raises(StartError, match=f"Port {port} is in use") as refused:
             start(config_for(tmp_path / "second", port=port))
+        # Otherwise the code could end up with whatever holds the port.
+        assert "website before you connect" in str(refused.value)
         with pytest.raises(StartError):
             bind_loopback(port)
     bind_loopback(port).close()

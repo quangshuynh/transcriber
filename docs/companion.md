@@ -321,10 +321,10 @@ object is the `error` of an import that failed. The website chooses its own word
 | 502    | `unreachable`\*, `interrupted`\*, `retrieval-failed`\*                                                                                                                                                                                                               |
 | 507    | `storage-full`\*                                                                                                                                                                                                                                                     |
 
-Requests are limited by purpose, so that none can crowd out another: 60 in 30 seconds for `/health`
-and `/ready`, 5 a minute to start pairing, 10 a minute to confirm it, 30 a minute with a token that is
-not valid, 100 new imports a minute, and 400 in 20 seconds for everything else of a connected
-website. `Retry-After` says when to try again.
+Requests are limited by purpose, so that many of one kind do not use up what is meant for another: 60
+in 30 seconds for `/health` and `/ready`, 5 a minute to start pairing, 10 a minute to confirm it, 30 a
+minute with a token that is not valid, 100 new imports a minute, and 400 in 20 seconds for everything
+else of a connected website. `Retry-After` says when to try again.
 
 ## Security
 
@@ -369,11 +369,17 @@ other websites, the media it retrieves, and even its own website may misbehave.
   imported, and could answer with any file. The website treats that file like every download, as
   untrusted.
 - **Other people logged in to the same computer** can reach `127.0.0.1` as well. They can see that a
-  companion is running and which version, and make it show pairing codes, but not connect or read its
-  files.
+  companion is running and which version, make it show pairing codes, and keep it so busy that it does
+  not answer or nobody can pair. They cannot read its files, and cannot connect without a code from its
+  window. They could get one by taking the port first: the companion then has to be started on another
+  port, and a code that is entered while the website still uses the old port goes to their program. The
+  message about the port therefore asks to change it on the website before connecting.
 - **Other pages of the same website address.** For browsers, `https://quangshuynh.github.io` is one
   website, whatever projects are published below it. All of them may ask to be paired, and one that is
   opened in a connected tab could read its session.
+- **Devices at home with a public IPv6 address** look like any other server on the internet. A link
+  could make the companion open a connection to one, but it reads nothing unless the device has a valid
+  certificate for the name in the link.
 - **Flaws in yt-dlp and FFmpeg.** Both process data from the internet with the user's rights. The
   limits on the retrieval process are set from within, by a hook in Python. They hold when yt-dlp is
   misled, but are not a sandbox for hostile code. They begin after yt-dlp has set itself up and

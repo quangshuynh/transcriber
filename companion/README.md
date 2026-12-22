@@ -155,8 +155,8 @@ The website tells you when your companion is too old for it, and keeps working w
 - Browser extensions that block requests to the local network also block the companion.
 
 <a id="the-port"></a>**“Port 28726 is in use.”** The companion may already be running in another
-window. Otherwise start it with `--port 28800`, for example, and enter that number on the website:
-it is at the end of **Import from URL**, under **Set up the companion**.
+window. Otherwise start it with `--port 28800`, for example, and enter that number on the website
+before you connect: it is at the end of **Import from URL**, under **Set up the companion**.
 
 **“This link leads to a private network, which the companion never opens.”** The companion only opens
 public addresses. Some VPN and proxy programs answer every name with a made-up address, such as
