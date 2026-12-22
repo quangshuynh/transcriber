@@ -1,9 +1,10 @@
 # Benchmarks
 
 All numbers on this page were measured on one machine, on 30 November 2026, with the scripts in
-[`bench/`](../bench), except those in [Importing from links](#importing-from-links), which name
-their own machine. They describe this machine and this material; speed varies with the hardware, the
-browser, and the recording.
+[`bench/`](../bench), except those in [Importing from links](#importing-from-links) and
+[Importing through the companion](#importing-through-the-companion), which name their own machine.
+They describe this machine and this material; speed varies with the hardware, the browser, and the
+recording.
 
 | Machine |                                                                            |
 | ------- | -------------------------------------------------------------------------- |
@@ -166,6 +167,39 @@ The one-hour row covers five runs, the four-hour row one (`E2E_IMPORT_SECONDS=14
 as much data needed about the same memory: each chunk is written to the private file system before
 the next one is read.
 
+## Importing through the companion
+
+Measured on 22 December 2026 on an AMD Ryzen 9 9950X3D with 32 GB of memory, Windows 11 (build
+26300), Python 3.14.6, yt-dlp 2026.12.12, and FFmpeg 8.1.2.
+
+`bench/companion-memory.py` generates three recordings that the
+[companion](companion.md#from-a-link-to-a-transcript) treats differently, serves them from the same
+computer, and imports them as the website does. Every 30 ms it reads how much private memory each of
+the companion's processes uses.
+
+| Recording                        | Retrieved → handed over | Ready after | Sent in | Service | yt-dlp  | ffprobe | FFmpeg   | Peak on disk |
+| -------------------------------- | ----------------------- | ----------- | ------- | ------- | ------- | ------- | -------- | ------------ |
+| 1 hour, WAV, passed on           | 115.2 → 115.2 MB        | 1.6 s       | 1.8 s   | 38.6 MB | 47.4 MB | 19.9 MB |          | 115.2 MB     |
+| 3 hours, WAV, passed on          | 345.6 → 345.6 MB        | 1.8 s       | 2.9 s   | 39.0 MB | 48.4 MB | 19.3 MB |          | 345.6 MB     |
+| 1 hour, MP4, its AAC copied out  | 44.2 → 44.1 MB          | 2.8 s       | 0.5 s   | 39.8 MB | 48.4 MB | 20.5 MB | 50.2 MB  | 85.1 MB      |
+| 3 hours, MP4, its AAC copied out | 132.6 → 132.2 MB        | 6.4 s       | 2.2 s   | 41.4 MB | 48.6 MB | 69.8 MB | 121.9 MB | 264.8 MB     |
+| 1 hour, AC-3, converted to FLAC  | 87.2 → 48.0 MB          | 6.1 s       | 0.6 s   | 42.2 MB | 47.4 MB | 19.4 MB | 33.1 MB  | 133.1 MB     |
+| 3 hours, AC-3, converted to FLAC | 261.6 → 144.1 MB        | 9.9 s       | 1.5 s   | 43.0 MB | 48.2 MB | 20.7 MB | 33.0 MB  | 405.3 MB     |
+
+- **The service and yt-dlp** need the same memory for any length: 36 MB when idle, and about 90 MB
+  together during an import. No part of the companion holds a recording in memory.
+- **FFmpeg** keeps an index of the sound in memory while it copies AAC into an M4A file, about 36 MB
+  for each hour. ffprobe reads the index of an MP4 file as a whole. The other formats have none.
+- **On disk**, an import needs the file that was retrieved and, while it is being prepared, the result
+  beside it.
+
+The browser test "hands over a recording of three hours without holding it in memory"
+(`tests/e2e/companion.spec.ts`) looks at the other side, as described in
+[Importing from links](#importing-from-links). In headless Chromium 159, a WAV recording of three
+hours (345.6 MB) went from the media server through the companion into the private file system in
+8.3 s. The page retained at most 9.0 MB, 0.5 MB more than before the import, and the import worker
+3.0 MB (55 samples).
+
 ## Timestamp accuracy across formats
 
 `tests/browser/timing.spec.ts` decodes the same speech clip from every supported format with the
@@ -199,6 +233,11 @@ npx playwright test --project=browser-modules
 
 # Memory while importing from a link (Chromium; set E2E_IMPORT_SECONDS for a longer recording)
 npx playwright test tests/e2e/url-import.spec.ts --project=desktop -g "hour-long"
+
+# Memory while importing through the companion (needs FFmpeg; start the companion once before)
+pip install psutil
+python bench/companion-memory.py --minutes 180
+E2E_COMPANION=1 npx playwright test tests/e2e/companion.spec.ts --project=companion -g "three hours"
 
 # A queue of long recordings (add E2E_GPU=1 to also run it on the GPU)
 node scripts/make-long-fixture.mjs --minutes 60
