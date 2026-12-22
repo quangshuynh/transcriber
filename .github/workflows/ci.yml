@@ -89,6 +89,11 @@ jobs:
       run:
         shell: bash
         working-directory: companion
+    env:
+      # No test takes more than a few seconds. One that stalls ends the run after two minutes and
+      # shows where every thread is; the names show which test it was.
+      PYTEST_ADDOPTS: >-
+        -v -o faulthandler_timeout=120 -o faulthandler_exit_on_timeout=true
     steps:
       - uses: actions/checkout@v7
         with:
