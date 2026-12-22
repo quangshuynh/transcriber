@@ -56,6 +56,7 @@ known-first-party = ["support", "transcriber_companion"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S104", "S105", "S106"]
+"start.py" = ["S606", "T20", "UP036"] # Runs before anything is installed, on any Python.
 "src/transcriber_companion/cli.py" = ["T20"]
 "src/transcriber_companion/console.py" = ["T20"]
 
