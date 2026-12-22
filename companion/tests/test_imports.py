@@ -88,10 +88,8 @@ def test_from_link_to_audio(website: httpx.Client, media: MediaServer) -> None:
     assert audio.headers["access-control-allow-origin"] == WEBSITE_ORIGIN
     assert audio.headers["cache-control"] == "no-store"
 
-    assert [found["id"] for found in website.get("/v1/imports").json()["imports"]] == ["item-1"]
     assert website.delete("/v1/imports/item-1").status_code == 204
     assert error_of(website.get("/v1/imports/item-1")) == (404, "not-found")
-    assert website.get("/v1/imports").json() == {"imports": []}
 
 
 def test_the_sound_of_a_video_is_all_that_is_offered(
@@ -282,7 +280,6 @@ def test_websites_cannot_reach_each_others_imports(
         website, other = companion.paired(), companion.paired(OTHER_ORIGIN)
         ask(website, "private", media.url("/media/speech.mp3"))
         wait_for(website, "private")
-        assert other.get("/v1/imports").json() == {"imports": []}
         for method, path in (("GET", ""), ("GET", "/audio"), ("DELETE", "")):
             refused = other.request(method, f"/v1/imports/private{path}")
             assert error_of(refused) == (404, "not-found")
@@ -293,7 +290,6 @@ def test_websites_cannot_reach_each_others_imports(
 def test_every_import_endpoint_needs_a_session(companion: Running) -> None:
     stranger = companion.browser()
     for method, path in (
-        ("GET", "/v1/imports"),
         ("GET", "/v1/imports/x"),
         ("PUT", "/v1/imports/x"),
         ("DELETE", "/v1/imports/x"),
@@ -319,7 +315,7 @@ def test_every_import_endpoint_needs_a_session(companion: Running) -> None:
 def test_refused_links_never_become_imports(companion: Running, url: str, code: str) -> None:
     website = companion.paired()
     assert error_of(ask(website, "refused", url)) == (422, code)
-    assert website.get("/v1/imports").json() == {"imports": []}
+    assert error_of(website.get("/v1/imports/refused")) == (404, "not-found")
     assert folders(companion.config) == []
 
 

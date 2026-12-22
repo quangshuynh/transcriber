@@ -18,7 +18,6 @@ from .logs import get_logger
 from .pairing import Session
 from .protocol import (
     ImportId,
-    ImportList,
     ImportRequest,
     Message,
     PairingConfirmation,
@@ -121,10 +120,6 @@ def create_app(companion: Companion, port: int) -> ASGIApp:
         except ValidationError:
             raise CompanionError(ErrorCode.INVALID_REQUEST) from None
 
-    async def list_imports(request: Request) -> Response:
-        origin = session_of(request).origin
-        return answer(ImportList(imports=tuple(companion.imports.of(origin))))
-
     async def put_import(request: Request) -> Response:
         origin, import_id = import_of(request)
         companion.limiter.check("import")
@@ -158,7 +153,6 @@ def create_app(companion: Companion, port: int) -> ASGIApp:
             Route("/v1/pairing/confirm", confirm_pairing, methods=["POST"]),
             Route("/v1/capabilities", capabilities, methods=["GET"]),
             Route("/v1/session", end_session, methods=["DELETE"]),
-            Route("/v1/imports", list_imports, methods=["GET"]),
             Route("/v1/imports/{id}", put_import, methods=["PUT"]),
             Route("/v1/imports/{id}", get_import, methods=["GET"]),
             Route("/v1/imports/{id}", delete_import, methods=["DELETE"]),

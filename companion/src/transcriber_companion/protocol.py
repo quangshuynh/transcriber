@@ -198,7 +198,3 @@ class ImportStatus(Message):
     metadata: MediaMetadata | None = None
     audio: AudioInfo | None = None
     error: ErrorInfo | None = None
-
-
-class ImportList(Message):
-    imports: tuple[ImportStatus, ...]

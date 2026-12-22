@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Coroutine, Iterator
+from collections.abc import Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -173,9 +173,6 @@ class Imports:
         task.add_done_callback(self._background.discard)
 
     # What websites can do.
-
-    def of(self, origin: str) -> Iterator[ImportStatus]:
-        return (job.status for job in self._imports.values() if job.origin == origin)
 
     def get(self, origin: str, import_id: str) -> ImportStatus:
         return self._find(origin, import_id).status
