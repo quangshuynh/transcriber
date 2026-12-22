@@ -118,7 +118,7 @@ jobs:
         shell: pwsh
         run: |
           foreach ($name in 'pip', 'uvicorn', 'yt_dlp') { 'raise SystemExit("planted")' > "$name.py" }
-          foreach ($name in 'py', 'python') { '@exit 1' > "$name.bat" }
+          foreach ($name in 'py', 'python', 'python3') { '@exit 1' > "$name.bat" }
           & "$env:GITHUB_WORKSPACE\companion\start.cmd" check
       - name: Install the development packages
         run: |

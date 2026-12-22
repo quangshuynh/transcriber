@@ -82,16 +82,13 @@ class _Connection(H11Protocol):
     ) -> None:
         super().connection_made(transport)
         self.unused_since = self.loop.time()
-        # Those that are closing already are gone before the next request is read.
-        kept = [
-            connection
-            for connection in self.connections
-            if isinstance(connection, _Connection) and not connection.transport.is_closing()
-        ]
-        closable = [connection for connection in kept if connection.unused]
-        closable.sort(key=lambda connection: connection.unused_since)
-        for connection in closable[: max(0, len(kept) - KEPT_CONNECTIONS)]:
+        connections = [each for each in self.connections if isinstance(each, _Connection)]
+        unused = [connection for connection in connections if connection.unused]
+        unused.sort(key=lambda connection: connection.unused_since)
+        for connection in unused[: max(0, len(connections) - KEPT_CONNECTIONS)]:
             connection.shutdown()
+            # The server notices its end a little later, and would count it until then.
+            self.connections.discard(connection)
 
     def on_response_complete(self) -> None:
         self.unused_since = self.loop.time()

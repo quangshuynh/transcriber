@@ -1,17 +1,22 @@
 """Which requests are answered at all. Every request here goes through a real socket."""
 
+import asyncio
 import contextlib
 import http.client
 import socket
 from collections.abc import Sequence
+from unittest.mock import Mock
 
 import pytest
+import uvicorn
+from uvicorn.server import ServerState
 
 from support import Running
 from transcriber_companion import app
 from transcriber_companion.config import WEBSITE_ORIGIN
 from transcriber_companion.errors import CompanionError, ErrorCode
 from transcriber_companion.security import RateLimiter
+from transcriber_companion.server import MAX_CONNECTIONS, _Connection
 
 pytestmark = pytest.mark.security
 
@@ -168,6 +173,21 @@ def test_unused_connections_do_not_block_the_companion(companion: Running) -> No
             unused.enter_context(socket.create_connection(address, timeout=10))
         assert website.get("/v1/capabilities").status_code == 200
         assert raw_request(companion, [host(companion)])[0] == 200
+
+
+def test_a_burst_of_connections_makes_room_at_once() -> None:
+    """A request of the connected website may arrive in the middle of it."""
+
+    async def burst() -> int:
+        config, state = uvicorn.Config(app=Mock()), ServerState()
+        for _ in range(200):
+            transport = Mock(spec=asyncio.Transport)
+            transport.get_extra_info.return_value = None
+            transport.is_closing.return_value = False
+            _Connection(config, state, {}).connection_made(transport)
+        return len(state.connections)
+
+    assert asyncio.run(burst()) < MAX_CONNECTIONS
 
 
 def test_a_request_that_does_not_end_is_given_up(
