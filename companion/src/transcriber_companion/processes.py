@@ -51,10 +51,11 @@ def child_environment() -> dict[str, str]:
     return environment
 
 
-def creation_flags() -> int:
+def creation_flags(*, suspended: bool = False) -> int:
     """Keeps children out of the console: no window, and no Ctrl+C meant for the companion."""
     if sys.platform == "win32":
-        return subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+        return flags | _CREATE_SUSPENDED if suspended else flags
     return 0
 
 
@@ -76,8 +77,11 @@ if sys.platform == "win32":
     )
     _kernel32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
     _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _ntdll = ctypes.WinDLL("ntdll")
+    _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
 
-    _PROCESS_TERMINATE, _PROCESS_SET_QUOTA = 0x0001, 0x0100
+    _CREATE_SUSPENDED = 0x0004
+    _PROCESS_TERMINATE, _PROCESS_SET_QUOTA, _PROCESS_SUSPEND_RESUME = 0x0001, 0x0100, 0x0800
     _LIMIT_JOB_MEMORY, _LIMIT_KILL_ON_JOB_CLOSE = 0x0200, 0x2000
     _EXTENDED_LIMIT_INFORMATION = 9
 
@@ -105,25 +109,30 @@ if sys.platform == "win32":
         )
 
     class ProcessTree:
-        """A job object: Windows ends every process in it at once, also if the companion crashes."""
+        """A job object: Windows ends every process in it at once, also if the companion crashes.
+
+        The first one is started suspended and set going here, once it is in the job. It could
+        otherwise start another one before that, which would then not belong to the job. The
+        ``python.exe`` of a virtual environment does so: it only starts the real one.
+        """
 
         def __init__(self, process: asyncio.subprocess.Process, memory: int) -> None:
             limits = _ExtendedLimits()
             limits.BasicLimitInformation.LimitFlags = _LIMIT_KILL_ON_JOB_CLOSE | _LIMIT_JOB_MEMORY
             limits.JobMemoryLimit = memory
             self._job = _kernel32.CreateJobObjectW(None, None)
-            handle = _kernel32.OpenProcess(
-                _PROCESS_TERMINATE | _PROCESS_SET_QUOTA, False, process.pid
-            )
+            access = _PROCESS_TERMINATE | _PROCESS_SET_QUOTA | _PROCESS_SUSPEND_RESUME
+            handle = _kernel32.OpenProcess(access, False, process.pid)
             confined = _kernel32.SetInformationJobObject(
                 self._job, _EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
             ) and _kernel32.AssignProcessToJobObject(self._job, handle)
-            if handle:
-                _kernel32.CloseHandle(handle)
             if not confined:
-                # It has already ended, or runs somewhere that forbids this. It can still be
-                # stopped by itself; only the shared end and the memory limit are lost.
-                log.debug("A process could not be confined (error %d)", ctypes.get_last_error())
+                # The companion runs somewhere that forbids this. The process can still be stopped
+                # by itself; only the shared end and the memory limit are lost.
+                log.warning("A process runs without limits (error %d)", ctypes.get_last_error())
+            # Should this ever fail, the process says nothing and is ended for that.
+            _ntdll.NtResumeProcess(handle)
+            _kernel32.CloseHandle(handle)
 
         def kill(self) -> None:
             _kernel32.TerminateJobObject(self._job, 1)
@@ -224,7 +233,7 @@ async def confined_process(
         stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        creationflags=creation_flags(),
+        creationflags=creation_flags(suspended=True),
         start_new_session=sys.platform != "win32",
     )
     tree = ProcessTree(process, MEMORY_BYTES)
