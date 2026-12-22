@@ -1,5 +1,6 @@
 # Normalize line endings for source files across platforms.
 * text=auto eol=lf
+*.cmd text eol=crlf
 
 # Binary media fixtures and images.
 *.mp4 binary
