@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Iterable, Iterator
@@ -124,7 +125,11 @@ def test_a_direct_link_arrives_complete_and_unchanged(one: Import) -> None:
 def test_requests_are_honest_and_carry_nothing_personal(one: Import) -> None:
     one.run("/media/speech.mp3?check=headers")
     for headers in one.media.seen("/media/speech.mp3?check=headers"):
-        assert headers["user-agent"].startswith("yt-dlp/")
+        assert re.fullmatch(
+            r"Transcriber-Companion/[\d.]+ \(https://github\.com/quangshuynh/transcriber\) "
+            r"yt-dlp/[\d.]+",
+            headers["user-agent"],
+        )
         assert not {"cookie", "authorization", "referer", "x-forwarded-for"} & headers.keys()
 
 

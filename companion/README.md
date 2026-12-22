@@ -177,7 +177,8 @@ then restart the companion. If `check` does not find it, pass its path with `--f
 - The companion listens on this computer only, at `127.0.0.1`. Other devices cannot reach it.
 - It answers one website, and that only after you typed the code from its window.
 - It contacts the website a link leads to, and no one else. That website sees your internet address,
-  as with any download.
+  as with any download, and that Transcriber's companion is asking. For questions, it finds the address
+  of this project there, and nothing about you.
 - Nothing is sent to the makers of Transcriber, and there are no statistics.
 
 [docs/companion.md](../docs/companion.md) explains how this is enforced, what the companion does not

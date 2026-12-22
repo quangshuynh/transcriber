@@ -23,6 +23,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, NoReturn
 
+from . import __version__
 from .errors import ErrorCode
 from .guard import Guard, Refused
 
@@ -51,6 +52,9 @@ LARGE = 500 * 1024**2
 """Above this, a smaller copy is preferred to the original: Whisper hears no difference."""
 
 PROGRESS_SECONDS = 0.25
+
+USER_AGENT = f"Transcriber-Companion/{__version__} (https://github.com/quangshuynh/transcriber)"
+"""How websites see the companion. The same for everyone: it says nothing about the user."""
 
 
 class Stop(BaseException):
@@ -210,9 +214,9 @@ class Retrieval:
             "format": lambda context: [choose_file(context["formats"], self._max_bytes)],
             # On by default: yt-dlp would send a made-up address from a country that has access.
             "geo_bypass": False,
-            # yt-dlp introduces itself. Pretending to be a browser would be dishonest, and
-            # Wikimedia turns such requests away.
-            "http_headers": {"User-Agent": f"yt-dlp/{version} (https://github.com/yt-dlp/yt-dlp)"},
+            # Says who asks, with a page to turn to, as Wikimedia's rules for programs want it.
+            # Pretending to be a browser would be dishonest, and Wikimedia turns that away.
+            "http_headers": {"User-Agent": f"{USER_AGENT} yt-dlp/{version}"},
             "ignore_no_formats_error": True,
             "js_runtimes": {},
             "logger": _Silent(),
