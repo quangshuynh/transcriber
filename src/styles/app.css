@@ -923,6 +923,10 @@
   font-size: var(--text-sm);
 }
 
+.queue-row__facts:empty {
+  display: none;
+}
+
 .queue-row__facts > div {
   display: flex;
   gap: var(--space-2);

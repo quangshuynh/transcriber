@@ -698,6 +698,9 @@ const QueueRow = memo(function QueueRow({
     !source || item.file
       ? item.size
       : (source.import.totalBytes ?? source.metadata?.totalBytes ?? null);
+  // The website says how long a recording is before there is anything to inspect.
+  const announcedSec =
+    source?.import.companion?.durationSeconds ?? details?.durationSeconds ?? null;
   const processedSec =
     status === 'completed' && totalSec !== null ? totalSec : job.progress.processedSec;
 
@@ -763,10 +766,19 @@ const QueueRow = memo(function QueueRow({
           </p>
         ) : null}
         <dl className="queue-row__facts">
-          <div>
-            <dt>Size</dt>
-            <dd className="tabular">{sizeBytes === null ? 'Unknown' : formatBytes(sizeBytes)}</dd>
-          </div>
+          {/* The companion knows how large the audio is once it has prepared it. */}
+          {sizeBytes === null && source?.provider === 'companion' ? null : (
+            <div>
+              <dt>Size</dt>
+              <dd className="tabular">{sizeBytes === null ? 'Unknown' : formatBytes(sizeBytes)}</dd>
+            </div>
+          )}
+          {!info && announcedSec !== null ? (
+            <div>
+              <dt>Length</dt>
+              <dd className="tabular">{formatTimestamp(announcedSec)}</dd>
+            </div>
+          ) : null}
           {info ? (
             <>
               <div>

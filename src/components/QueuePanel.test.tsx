@@ -165,6 +165,10 @@ function panel(
 const row = (name: string) =>
   screen.getAllByTestId('queue-row').find((element) => element.textContent?.includes(name))!;
 
+/** What a row lists about its recording, such as "Length00:01:00". */
+const facts = (name: string) =>
+  [...row(name).querySelectorAll('.queue-row__facts > div')].map((fact) => fact.textContent);
+
 /** Downloads, read back from the blobs the page hands to the browser. */
 const downloads: { name: string; blob: Blob }[] = [];
 
@@ -587,6 +591,28 @@ describe('rows for media from links', () => {
     expect(within(hall).getByRole('button', { name: 'Cancel import of hall' })).toBeEnabled();
   });
 
+  it('lists what is known of a recording while the companion retrieves it', () => {
+    const progress: CompanionProgress = {
+      stage: 'retrieving',
+      receivedBytes: 3_000_000,
+      totalBytes: 12_000_000,
+      preparedSeconds: null,
+      durationSeconds: 3_600,
+    };
+    panel([
+      link('https://archive.org/details/connecting', { status: 'connecting' }),
+      link('https://archive.org/details/known', { status: 'retrieving', companion: progress }),
+      link('https://archive.org/details/unknown', {
+        status: 'retrieving',
+        companion: { ...progress, durationSeconds: null },
+      }),
+    ]);
+    // How large the audio will be shows once it is ready: only then does the companion know.
+    expect(facts('connecting')).toEqual([]);
+    expect(facts('known')).toEqual(['Length01:00:00']);
+    expect(facts('unknown')).toEqual([]);
+  });
+
   it('shows which website a recording is from and who made it', () => {
     const hall = link('https://archive.org/details/hall', { status: 'ready' });
     const metadata = {
@@ -610,8 +636,6 @@ describe('rows for media from links', () => {
       { ...hall, source: { ...hall.source!, metadata } },
       link('https://example.com/direct.mp4', { status: 'ready' }),
     ]);
-    const facts = (name: string) =>
-      [...row(name).querySelectorAll('.queue-row__facts > div')].map((fact) => fact.textContent);
     expect(facts('hall')).toEqual(
       expect.arrayContaining(['WebsiteInternet Archive', 'CreatorCity of Example']),
     );
