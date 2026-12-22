@@ -11,7 +11,8 @@
  *   /disposition/NAME      with a Content-Disposition file name
  *   /redirect/NAME         a 302 redirect to /media/NAME
  *   /no-cors/NAME          without CORS headers (the browser blocks the response)
- *   /slow/NAME?kbps=64     sent slowly, for progress and cancelling
+ *   /slow/NAME?kbps=64     sent slowly, for progress and cancelling (add &cors=0 to leave the
+ *                          CORS headers out)
  *   /flaky/NAME?...        the first request breaks off half-way; later ones answer Range
  *                          (tracked per path and query, so a unique query starts afresh)
  *   /signed/NAME?...       a signed-looking link that works
@@ -19,7 +20,8 @@
  *   /status/CODE           answers with that status
  *   /page.html             an HTML page
  *   /generated/long.wav?seconds=N   a WAV of N seconds (a quiet tone), generated as it is sent
- *                          (add &mbps=M to send it at about M megabytes per second)
+ *                          (add &mbps=M to send it at about M megabytes per second, and
+ *                          &cors=0 to leave the CORS headers out)
  *   /__requests            the requests received so far, as JSON
  *   /__reset               forgets the requests and the state of /flaky
  *
@@ -140,7 +142,7 @@ function sendFile(req, res, file, options = {}) {
 }
 
 /** A 16 kHz mono 16-bit WAV of `seconds`, generated while it is sent: memory use stays flat. */
-function sendGeneratedWav(req, res, seconds, bytesPerSecond = null) {
+function sendGeneratedWav(req, res, seconds, bytesPerSecond = null, cors = true) {
   const rate = 16000;
   const dataBytes = Math.round(seconds * rate) * 2;
   const header = Buffer.alloc(44);
@@ -158,7 +160,7 @@ function sendGeneratedWav(req, res, seconds, bytesPerSecond = null) {
   header.write('data', 36, 'ascii');
   header.writeUInt32LE(dataBytes, 40);
   res.writeHead(200, {
-    ...CORS,
+    ...(cors ? CORS : {}),
     'content-type': 'audio/wav',
     'content-length': String(44 + dataBytes),
     'cache-control': 'no-store',
@@ -207,6 +209,7 @@ const server = createServer((req, res) => {
   const url = new URL(req.url ?? '/', `http://localhost:${PORT}`);
   const [, route = '', ...rest] = url.pathname.split('/');
   const name = rest.join('/');
+  const cors = url.searchParams.get('cors') !== '0';
   if (route !== '__requests' && route !== '__reset') {
     requests.push({
       method: req.method ?? 'GET',
@@ -261,7 +264,7 @@ const server = createServer((req, res) => {
         Math.max(1, Number(url.searchParams.get('seconds')) || 60),
       );
       const mbps = Number(url.searchParams.get('mbps'));
-      sendGeneratedWav(req, res, seconds, mbps > 0 ? mbps * 1e6 : null);
+      sendGeneratedWav(req, res, seconds, mbps > 0 ? mbps * 1e6 : null, cors);
       return;
     }
     case 'redirect': {
@@ -308,7 +311,7 @@ const server = createServer((req, res) => {
       return;
     case 'slow': {
       const kbps = Math.max(1, Number(url.searchParams.get('kbps')) || 64);
-      sendFile(req, res, file, { bytesPerSecond: kbps * 1024 });
+      sendFile(req, res, file, { bytesPerSecond: kbps * 1024, cors });
       return;
     }
     case 'flaky': {
