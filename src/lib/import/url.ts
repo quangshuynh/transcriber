@@ -1,7 +1,7 @@
 import { classifyUrl } from './classify';
 import { describeImportError } from './errors';
 import { providerFor } from './providers';
-import type { ImportErrorInfo, MediaSourceDescriptor } from './types';
+import type { ImportErrorCode, ImportErrorInfo, MediaSourceDescriptor } from './types';
 
 /** What a link must satisfy to be imported. */
 export interface UrlRules {
@@ -226,7 +226,7 @@ export function looksSigned(input: string): boolean {
 }
 
 function fail(
-  code: ImportErrorInfo['code'],
+  code: ImportErrorCode,
   context?: Parameters<typeof describeImportError>[1],
 ): UrlCheck {
   return { ok: false, error: describeImportError(code, context) };

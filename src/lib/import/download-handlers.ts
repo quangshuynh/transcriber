@@ -1,7 +1,10 @@
+import { createCompanionClient, type CompanionAccess } from '../companion/client';
+import { companionHandlers, parseCompanionAccess } from '../companion/handlers';
+import { retrieveThroughCompanion } from '../companion/retrieve';
 import { isRecord } from '../workers/protocol';
 import type { Handler, HandlerContext } from '../workers/server';
 import { ImportError, describeImportError, importError } from './errors';
-import { retrieveMedia, type MediaSink, type ResumeInfo } from './retrieve';
+import { retrieveMedia, type MediaSink, type ResumeInfo, type RetrievalHooks } from './retrieve';
 import {
   BlobSink,
   MEMORY_IMPORT_LIMIT,
@@ -22,11 +25,13 @@ import type { ImportErrorInfo, ImportProgress, RemoteMediaMetadata } from './typ
  *
  * - `download`: retrieves a link into storage and answers with the stored file, or with the
  *   failure explained (never by throwing, so the explanation survives the trip to the page);
- *   emits `response` and throttled `progress` events while it runs.
+ *   emits `response` and throttled `progress` events while it runs, and `stage` events while the
+ *   companion works on it.
  * - `cancel` / `remove`: stop a download and answer once its file is closed; `remove` then
  *   deletes what was stored.
  * - `list`: stored downloads, for cleanup. `open`: a finished download's stored file, to attach
  *   it again after a reload. `capabilities`: whether downloads go to disk.
+ * - `companion-…`: connecting to the companion; see lib/companion/handlers.ts.
  */
 
 export interface DownloadJob {
@@ -37,6 +42,8 @@ export interface DownloadJob {
   allowPrivateNetwork: boolean;
   /** Continue from what is stored, if the server shows it is the same file. */
   resume: ResumeInfo | null;
+  /** Retrieve through the companion, which is connected this way, instead of directly. */
+  companion?: CompanionAccess | null;
 }
 
 /** Where a download is kept: on disk (origin private file system) or in memory. */
@@ -81,6 +88,8 @@ export interface ImportHandlerDeps {
   now?: () => number;
   /** Minimum time between progress events. */
   progressIntervalMs?: number;
+  /** Time between two looks at how far the companion is. */
+  companionPollMs?: number;
 }
 
 const PROBE_FILE = '.probe';
@@ -129,6 +138,7 @@ export function parseDownloadJob(payload: unknown): DownloadJob {
     host: record.host,
     allowPrivateNetwork: record.allowPrivateNetwork === true,
     resume: parseResume(record.resume),
+    companion: parseCompanionAccess(record.companion),
   };
 }
 
@@ -258,31 +268,38 @@ export function createImportHandlers(deps: ImportHandlerDeps): Record<string, Ha
       target = await openTarget(job.itemId);
       const storage = target.storage;
       let lastProgress = -Infinity;
-      const result = await retrieveMedia(
-        {
-          url: job.url,
-          host: job.host,
-          allowPrivateNetwork: job.allowPrivateNetwork,
-          resume: job.resume,
-          maxBytes: storage === 'memory' ? MEMORY_IMPORT_LIMIT : null,
+      const hooks: RetrievalHooks = {
+        signal: controller.signal,
+        ...(deps.fetch ? { fetch: deps.fetch } : {}),
+        onResponse: async (metadata, resumedFrom) => {
+          if (storage === 'opfs') await ensureSpace(metadata.totalBytes, resumedFrom);
+          const event: DownloadResponseEvent = { metadata, resumedFrom, storage };
+          context.emit('response', event);
         },
-        target.sink,
-        {
-          signal: controller.signal,
-          ...(deps.fetch ? { fetch: deps.fetch } : {}),
-          onResponse: async (metadata, resumedFrom) => {
-            if (storage === 'opfs') await ensureSpace(metadata.totalBytes, resumedFrom);
-            const event: DownloadResponseEvent = { metadata, resumedFrom, storage };
-            context.emit('response', event);
-          },
-          onProgress: (progress: ImportProgress) => {
-            const time = now();
-            if (time - lastProgress < interval) return;
-            lastProgress = time;
-            context.emit('progress', progress);
-          },
+        onProgress: (progress: ImportProgress) => {
+          const time = now();
+          if (time - lastProgress < interval) return;
+          lastProgress = time;
+          context.emit('progress', progress);
         },
-      );
+      };
+      const { itemId, url, host, resume, companion } = job;
+      const maxBytes = storage === 'memory' ? MEMORY_IMPORT_LIMIT : null;
+      const result = companion
+        ? await retrieveThroughCompanion(
+            { itemId, url, host, access: companion, resume, maxBytes },
+            target.sink,
+            {
+              ...hooks,
+              onStage: (stage) => context.emit('stage', stage),
+              ...(deps.companionPollMs ? { pollIntervalMs: deps.companionPollMs } : {}),
+            },
+          )
+        : await retrieveMedia(
+            { url, host, allowPrivateNetwork: job.allowPrivateNetwork, resume, maxBytes },
+            target.sink,
+            hooks,
+          );
       const file = await target.finish();
       const final: ImportProgress = { receivedBytes: result.bytes, totalBytes: result.bytes };
       context.emit('progress', final);
@@ -328,7 +345,13 @@ export function createImportHandlers(deps: ImportHandlerDeps): Record<string, Ha
     cancel: async (payload) => ({ cancelled: await stop(parseItemId(payload)) }),
     remove: async (payload) => {
       const itemId = parseItemId(payload);
-      await stop(itemId);
+      const access = parseCompanionAccess((payload as Record<string, unknown>).companion);
+      // A retrieval that is stopped tells the companion by itself.
+      if (!(await stop(itemId)) && access) {
+        await createCompanionClient({ ...access, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+          .deleteImport(itemId, { timeoutMs: 3000 })
+          .catch(() => undefined);
+      }
       memory.delete(itemId);
       const root = await deps.getDirectory();
       const removed = root ? await removeStoredImport(root, itemId) : false;
@@ -351,5 +374,6 @@ export function createImportHandlers(deps: ImportHandlerDeps): Record<string, Ha
       disk: await diskAvailable(),
       memoryLimitBytes: MEMORY_IMPORT_LIMIT,
     }),
+    ...companionHandlers(deps.fetch),
   };
 }

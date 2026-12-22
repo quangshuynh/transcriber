@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { FAKE_CODE, fakeCompanion } from '../../../tests/helpers/fake-companion';
 import { chunked, fakeServer, mediaReply } from '../../../tests/helpers/fake-fetch';
 import { fixturePath } from '../../../tests/helpers/fixtures';
 import { createFakeStorage, type FakeStorage } from '../../../tests/helpers/opfs';
+import { DEFAULT_COMPANION_PORT } from '../companion/protocol';
 import type { Handler } from '../workers/server';
 import {
   createImportHandlers,
@@ -338,5 +340,143 @@ describe('import worker handlers', () => {
       false,
     );
     expect(IMPORT_DIRECTORY).toBe('transcriber-imports');
+  });
+});
+
+describe('import worker handlers with the companion', () => {
+  const MP3 = new Uint8Array(readFileSync(fixturePath('speech.mp3')));
+  const PAGE = 'https://archive.org/details/town-hall';
+  const port = DEFAULT_COMPANION_PORT;
+
+  function companionSetup(recording: Parameters<ReturnType<typeof fakeCompanion>['publish']>[1]) {
+    const companion = fakeCompanion({ paired: true });
+    companion.publish(PAGE, { audio: MP3, ...recording });
+    const access = { port, token: companion.token };
+    const worker = setup({ deps: { fetch: companion.fetch, companionPollMs: 1 } });
+    return {
+      ...worker,
+      companion,
+      access,
+      download: (overrides: Partial<DownloadJob> = {}) =>
+        worker.download({ url: PAGE, host: 'archive.org', companion: access, ...overrides }),
+    };
+  }
+
+  it('stores what the companion retrieved, reporting each stage', async () => {
+    const { download, storage, events, companion } = companionSetup({
+      states: ['queued', 'checking', 'retrieving', 'preparing'],
+      metadata: { title: 'Town hall' },
+    });
+    const result = await download();
+
+    expect(result).toMatchObject({
+      outcome: 'stored',
+      storage: 'opfs',
+      bytes: MP3.byteLength,
+      metadata: { filename: 'Town hall.mp3', details: { title: 'Town hall' } },
+    });
+    expect(storage.stored('item_one')?.data).toEqual(MP3);
+    const types = events.map((event) => event.type);
+    expect(types.slice(0, 6)).toEqual(['stage', 'stage', 'stage', 'stage', 'response', 'progress']);
+    expect(companion.imports.size).toBe(0);
+  });
+
+  it('explains what the companion could not do', async () => {
+    const { download } = companionSetup({ error: { code: 'protected' } });
+    expect(await download()).toMatchObject({
+      outcome: 'failed',
+      error: { code: 'companion-protected', retryable: false },
+      storedBytes: 0,
+    });
+  });
+
+  it('stops the companion too when the download is cancelled', async () => {
+    const { download, call, events, companion } = companionSetup({
+      states: Array<'retrieving'>(10_000).fill('retrieving'),
+    });
+    const running = download();
+    await until(() => events.length > 1);
+    expect(await call('cancel', { itemId: 'item_one' })).toEqual({ cancelled: true });
+    expect(await running).toMatchObject({ outcome: 'failed', error: { code: 'cancelled' } });
+    expect(companion.imports.size).toBe(0);
+  });
+
+  it("deletes the companion's copy with the item, when it is given access", async () => {
+    const { download, call, companion, access } = companionSetup({
+      states: ['retrieving'],
+      error: { code: 'interrupted', retryable: true },
+    });
+    await download();
+    expect(companion.imports.size).toBe(1);
+
+    await call('remove', { itemId: 'item_one' });
+    expect(companion.imports.size).toBe(1);
+    await call('remove', { itemId: 'item_one', companion: access });
+    expect(companion.imports.size).toBe(0);
+
+    // Not being able to reach it is no reason to fail: it deletes old media by itself.
+    companion.stop();
+    await expect(call('remove', { itemId: 'item_one', companion: access })).resolves.toBeDefined();
+  });
+
+  it('checks the connection details it is given', () => {
+    const valid = { ...job(), companion: { port, token: 'token' } };
+    expect(parseDownloadJob(valid).companion).toEqual({ port, token: 'token' });
+    expect(parseDownloadJob(job()).companion).toBeNull();
+    for (const companion of [
+      'token',
+      {},
+      { port: '28726', token: 'token' },
+      { port: 0, token: 'token' },
+      { port: 65536, token: 'token' },
+      { port: 80.5, token: 'token' },
+      { port, token: null },
+    ]) {
+      expect(() => parseDownloadJob({ ...valid, companion })).toThrow('companion connection');
+    }
+  });
+
+  it('connects step by step, and hands failures over with their details', async () => {
+    const companion = fakeCompanion();
+    const { call } = setup({ deps: { fetch: companion.fetch } });
+    expect(await call('companion-health', { port })).toMatchObject({
+      ok: true,
+      value: { version: '2.1.0' },
+    });
+    const started = (await call('companion-start-pairing', { port })) as {
+      value: { pairingId: string };
+    };
+    const { pairingId } = started.value;
+    expect(
+      await call('companion-confirm-pairing', { port, pairingId, code: 'WRON-GONE' }),
+    ).toMatchObject({ ok: false, failure: { code: 'pairing-code-wrong', attemptsLeft: 4 } });
+    const confirmed = (await call('companion-confirm-pairing', {
+      port,
+      pairingId,
+      code: FAKE_CODE,
+    })) as { value: { token: string } };
+    const access = { port, token: confirmed.value.token };
+    expect(await call('companion-capabilities', access)).toMatchObject({
+      ok: true,
+      value: { ffmpeg: { available: true } },
+    });
+    expect(await call('companion-end-session', access)).toEqual({ ok: true, value: undefined });
+    expect(await call('companion-capabilities', access)).toMatchObject({
+      ok: false,
+      failure: { code: 'not-paired' },
+    });
+    companion.stop();
+    expect(await call('companion-health', { port })).toMatchObject({
+      ok: false,
+      failure: { code: 'no-answer' },
+    });
+  });
+
+  it('only ever contacts the companion on a port', async () => {
+    const { call, server } = setup();
+    for (const payload of [null, {}, { port: 'evil.example.com' }, { port: -1 }, { port: 1e9 }]) {
+      await expect(call('companion-health', payload)).rejects.toThrow('Invalid companion request');
+    }
+    expect(server.calls).toHaveLength(0);
   });
 });

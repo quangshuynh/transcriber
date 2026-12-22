@@ -119,6 +119,7 @@ const STATUS_ICONS: Record<JobStatus, LucideIcon> = {
 const IMPORT_ICONS: Record<ImportStatus, LucideIcon> = {
   queued: Clock,
   connecting: LoaderCircle,
+  retrieving: CloudDownload,
   downloading: CloudDownload,
   validating: LoaderCircle,
   ready: CircleCheck,

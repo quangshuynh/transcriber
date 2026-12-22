@@ -1,20 +1,54 @@
 """The protocol is a contract with websites that are already deployed: these tests pin it."""
 
 import json
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
 from transcriber_companion.errors import _DESCRIPTIONS, CompanionError, ErrorCode
 from transcriber_companion.protocol import (
+    Capabilities,
     ErrorInfo,
+    ErrorResponse,
     Health,
     ImportRequest,
     ImportState,
     ImportStatus,
+    Message,
     PairingConfirmation,
+    PairingStarted,
     Progress,
+    SessionCreated,
 )
+
+CONTRACT = json.loads(Path(__file__).with_name("contract.json").read_text(encoding="utf-8"))
+"""An example of every message, which the website's tests read as well."""
+
+
+@pytest.mark.parametrize(
+    ("example", "model"),
+    [
+        ("health", Health),
+        ("pairing", PairingStarted),
+        ("session", SessionCreated),
+        ("capabilities", Capabilities),
+        ("importQueued", ImportStatus),
+        ("importRetrieving", ImportStatus),
+        ("importReady", ImportStatus),
+        ("importFailed", ImportStatus),
+        ("refusal", ErrorResponse),
+    ],
+)
+def test_messages_match_the_examples_shared_with_the_website(
+    example: str, model: type[Message]
+) -> None:
+    message = model.model_validate_json(json.dumps(CONTRACT[example]))
+    assert json.loads(message.to_json()) == CONTRACT[example]
+
+
+def test_the_website_knows_every_error_code() -> None:
+    assert sorted(ErrorCode) == CONTRACT["errorCodes"]
 
 
 def test_health_has_the_shape_every_version_keeps() -> None:

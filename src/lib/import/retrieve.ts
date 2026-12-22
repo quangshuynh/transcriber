@@ -38,6 +38,10 @@ export interface RetrievalRequest {
   resume: ResumeInfo | null;
   /** The largest download the sink can hold (the in-memory fallback), or null for no limit. */
   maxBytes: number | null;
+  /** Sent along to the companion, which needs them. Web hosts never get any extra headers. */
+  headers?: Record<string, string>;
+  /** Names the file, instead of the response or the link. */
+  filename?: string;
   /** Give up when no data arrives for this long. */
   stallTimeoutMs?: number;
 }
@@ -211,11 +215,14 @@ export async function retrieveMedia(
         mode: 'cors',
         credentials: 'omit',
         cache: 'no-store',
-        redirect: 'follow',
+        // The companion never redirects, and what it is sent must not travel on.
+        redirect: request.headers ? 'error' : 'follow',
         referrerPolicy: 'no-referrer',
         signal: controller.signal,
         // A single open-ended range is a CORS-safelisted header, so it needs no preflight.
-        ...(from > 0 ? { headers: { Range: `bytes=${from}-` } } : {}),
+        ...(from > 0 || request.headers
+          ? { headers: { ...request.headers, ...(from > 0 ? { Range: `bytes=${from}-` } : {}) } }
+          : {}),
       });
     } catch {
       if (outer.aborted) throw importError('cancelled');
@@ -341,7 +348,7 @@ export async function retrieveMedia(
         const sniff = judgeContent(header, contentType);
         metadata.container = sniff.kind === 'media' ? sniff.container : null;
       }
-      metadata.filename = fileName(metadata.container);
+      metadata.filename = request.filename ?? fileName(metadata.container);
       await hooks.onResponse?.({ ...metadata }, offset);
       started = true;
       for (const chunk of pending.splice(0)) await store(chunk);

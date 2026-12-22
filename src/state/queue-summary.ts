@@ -143,7 +143,7 @@ export interface ImportSummary {
   total: number;
   /** Waiting for a download slot. */
   queued: number;
-  /** Connecting, downloading, or being checked. */
+  /** Connecting, being retrieved by the companion, downloading, or being checked. */
   active: number;
   /** Media arrived (some of it may since have been released after transcription). */
   imported: number;
@@ -183,12 +183,14 @@ export function summarizeImports(items: readonly QueueItem[]): ImportSummary {
         summary.queued += 1;
         break;
       case 'connecting':
+      case 'retrieving':
       case 'downloading':
       case 'validating':
         summary.active += 1;
         summary.receivedBytes += state.receivedBytes;
-        if (state.status === 'connecting' || state.totalBytes === null) summary.totalBytes = null;
-        else if (summary.totalBytes !== null) summary.totalBytes += state.totalBytes;
+        if (['connecting', 'retrieving'].includes(state.status) || state.totalBytes === null) {
+          summary.totalBytes = null;
+        } else if (summary.totalBytes !== null) summary.totalBytes += state.totalBytes;
         break;
       case 'ready':
         summary.imported += 1;
