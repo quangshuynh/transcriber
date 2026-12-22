@@ -52,6 +52,16 @@ describe('settings persistence', () => {
     expect(migrated.initialPrompt).toHaveLength(1000);
   });
 
+  it('only keeps a port on which a companion can be reached', () => {
+    const portOf = (companionPort: unknown) =>
+      migrateSettings({ version: 1, settings: { companionPort } }).companionPort;
+    expect(portOf(undefined)).toBe(28726);
+    expect(portOf(28800)).toBe(28800);
+    for (const nonsense of [0, 65536, 28800.5, '28800', null, -1]) {
+      expect(portOf(nonsense)).toBe(28726);
+    }
+  });
+
   it('validates export preferences', () => {
     expect(
       migrateSettings({

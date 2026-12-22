@@ -1,7 +1,8 @@
+import { companionPage } from '../companion/pages';
 import { classifyUrl } from './classify';
 import { describeImportError } from './errors';
 import { providerFor } from './providers';
-import type { ImportErrorInfo, MediaSourceDescriptor } from './types';
+import type { ImportErrorCode, ImportErrorInfo, MediaSourceDescriptor } from './types';
 
 /** What a link must satisfy to be imported. */
 export interface UrlRules {
@@ -97,7 +98,7 @@ export function isPrivateHost(hostname: string): boolean {
 }
 
 /** Loopback hosts, which browsers treat as secure even over http. */
-function isLoopbackHost(hostname: string): boolean {
+export function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/\.$/, '');
   return (
     host === 'localhost' ||
@@ -226,7 +227,7 @@ export function looksSigned(input: string): boolean {
 }
 
 function fail(
-  code: ImportErrorInfo['code'],
+  code: ImportErrorCode,
   context?: Parameters<typeof describeImportError>[1],
 ): UrlCheck {
   return { ok: false, error: describeImportError(code, context) };
@@ -258,6 +259,8 @@ export function checkMediaUrl(input: string, rules: UrlRules): UrlCheck {
   }
   if (url.username || url.password) return fail('credentials-in-url');
   if (!url.hostname) return fail('invalid-url');
+  // Old links to the pages the companion knows are often http, which those websites redirect.
+  if (url.protocol === 'http:' && companionPage(url)) url.protocol = 'https:';
   if (!rules.allowPrivateNetwork && isPrivateHost(url.hostname)) return fail('private-network');
   if (
     rules.pageProtocol === 'https:' &&

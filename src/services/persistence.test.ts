@@ -374,6 +374,46 @@ describe('links in the saved queue', () => {
     });
   });
 
+  it('keeps what the companion found out about a recording, but not its connection', async () => {
+    const page = 'https://archive.org/details/town-hall';
+    const details = {
+      platform: 'Internet Archive',
+      title: 'Town hall',
+      creator: 'City of Example',
+      webpageUrl: page,
+      durationSeconds: 120,
+      codec: 'mp3',
+      preparation: 'original' as const,
+    };
+    const item = link('companion-1', page, { status: 'ready' }, true);
+    item.source!.metadata = {
+      filename: 'Town hall.mp3',
+      contentType: 'audio/mpeg',
+      totalBytes: 1000,
+      lastModified: null,
+      finalDisplayUrl: null,
+      container: 'mp3',
+      details,
+    };
+    await persistence.syncQueue([item]);
+    const [restored] = await persistence.restoreQueue();
+    expect(restored?.source).toMatchObject({ provider: 'companion', url: page });
+    expect(restored?.source?.metadata?.details).toEqual(details);
+
+    // What the companion was doing when the page closed says nothing about it now.
+    const companion = {
+      stage: 'retrieving' as const,
+      receivedBytes: 1,
+      totalBytes: 2,
+      preparedSeconds: null,
+      durationSeconds: null,
+    };
+    await persistence.syncQueue([link('companion-2', page, { status: 'retrieving', companion })]);
+    const again = (await persistence.restoreQueue()).find((entry) => entry.id === 'companion-2');
+    expect(again?.source?.import).toMatchObject({ status: 'interrupted' });
+    expect(again?.source?.import.companion ?? null).toBeNull();
+  });
+
   it('restores the source of an imported transcript', async () => {
     const db = await database();
     const item = link('restored-3', 'https://example.com/talk.mp4', { status: 'ready' }, true);

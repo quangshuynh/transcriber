@@ -53,6 +53,12 @@ describe('filenameFromUrl', () => {
     expect(filenameFromUrl('https://example.com/audio/episode-12/')).toBe('episode-12');
   });
 
+  it('takes the name of the file from a page about it on Wikimedia Commons', () => {
+    const page = 'https://commons.wikimedia.org/wiki/File:Kennedy_berliner.ogg';
+    expect(filenameFromUrl(page)).toBe('Kennedy_berliner.ogg');
+    expect(filenameFromUrl('https://commons.wikimedia.org/wiki/File:')).toBe('File:');
+  });
+
   it('keeps a segment with malformed escapes as it is', () => {
     expect(filenameFromUrl('https://example.com/100%.mp3')).toBe('100%.mp3');
   });

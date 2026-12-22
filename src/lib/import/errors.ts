@@ -115,6 +115,7 @@ export function describeImportError(
           'Your browser could not retrieve this media. The host may block cross-origin access, require authentication, or be unavailable.',
         hint: 'You can upload a local copy instead.',
         retryable: true,
+        companionMayHelp: true,
       });
     case 'auth-required':
       return withStatus({
@@ -171,6 +172,7 @@ export function describeImportError(
           ? 'Convert it to MP4, WebM, MP3, or WAV, then add it with Upload files.'
           : 'Use a link to a video or audio file.',
         retryable: false,
+        ...(context.convertible ? { companionMayHelp: true } : {}),
       });
     case 'empty':
       return withStatus({
@@ -239,6 +241,7 @@ export function describeImportError(
         )} in memory, and this media is larger.`,
         hint: UPLOAD_INSTEAD,
         retryable: false,
+        companionMayHelp: true,
       });
     case 'changed':
       return withStatus({
@@ -263,7 +266,7 @@ export function describeImportError(
  */
 export class ImportError extends Error {
   readonly info: ImportErrorInfo;
-  readonly code: ImportErrorCode;
+  readonly code: ImportErrorInfo['code'];
 
   constructor(info: ImportErrorInfo) {
     super(info.message);

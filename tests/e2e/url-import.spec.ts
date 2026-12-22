@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 import {
   addFiles,
@@ -10,6 +9,17 @@ import {
   waitForStatus,
   words,
 } from './support/fixtures';
+import {
+  JFK,
+  MEDIA,
+  allowLocalLinks,
+  auditAccessibility,
+  importLink,
+  openUrlImport,
+  runToken,
+  serverRequests,
+} from './support/links';
+import { memoryProbe, storedImports, watchImport } from './support/memory';
 
 /*
  * Imports from links, against the local media server (tests/e2e/support/media-server.mjs), which
@@ -23,65 +33,9 @@ import {
 
 test.describe.configure({ timeout: 240_000 });
 
-const MEDIA = `http://127.0.0.1:${process.env.MEDIA_SERVER_PORT ?? 4321}`;
-const JFK = 'ask not what your country can do for you';
-const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-
-interface ServerRequest {
-  method: string;
-  path: string;
-  range: string | null;
-}
-
-/** Keeps a test's links, and the server's record of them, apart from other tests'. */
-function runToken(): string {
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/** Turns on "Allow links to this device and the local network" before the app starts. */
-async function allowLocalLinks(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const key = 'transcriber.settings';
-    let stored: { version: number; settings: Record<string, unknown> } = {
-      version: 1,
-      settings: {},
-    };
-    try {
-      stored = JSON.parse(localStorage.getItem(key) ?? '') as typeof stored;
-    } catch {
-      // Nothing saved yet.
-    }
-    stored.settings = { ...stored.settings, allowLocalNetworkImports: true };
-    localStorage.setItem(key, JSON.stringify(stored));
-  });
-}
-
-/** The requests the media server received for this test's links. */
-async function serverRequests(page: Page, token: string): Promise<ServerRequest[]> {
-  const response = await page.request.get(`${MEDIA}/__requests`);
-  const requests = (await response.json()) as ServerRequest[];
-  return requests.filter((request) => request.path.includes(token));
-}
-
-function linkField(page: Page): Locator {
-  return page.getByRole('textbox', { name: 'Link to a video or audio file' });
-}
-
 /** The import form's own error notice (the page also has an alert region for announcements). */
 function formAlert(page: Page): Locator {
   return page.getByRole('form', { name: 'Import from URL' }).getByRole('alert');
-}
-
-async function openUrlImport(page: Page): Promise<void> {
-  await page.getByRole('tab', { name: 'Import from URL' }).click();
-  await expect(linkField(page)).toBeVisible();
-}
-
-async function importLink(page: Page, url: string, transcribe = false): Promise<void> {
-  await linkField(page).fill(url);
-  await page
-    .getByRole('button', { name: transcribe ? 'Import and transcribe' : 'Import', exact: true })
-    .click();
 }
 
 async function importBatch(page: Page, lines: string[], count: number): Promise<Locator> {
@@ -112,86 +66,6 @@ function allowNetworkErrors(errors: string[]): void {
   ];
   const others = errors.filter((error) => !expected.some((pattern) => pattern.test(error)));
   errors.splice(0, errors.length, ...others);
-}
-
-interface HeapUsage {
-  usedSize: number;
-  embedderHeapUsedSize?: number;
-  backingStorageSize?: number;
-}
-
-/** Memory in use: the JavaScript heap, the embedder's heap, and array buffer contents. */
-function memoryInUse(usage: HeapUsage): number {
-  return usage.usedSize + (usage.embedderHeapUsedSize ?? 0) + (usage.backingStorageSize ?? 0);
-}
-
-/**
- * Reads the memory retained by the page and by the import worker through DevTools, each time
- * after a garbage collection, so garbage that is merely waiting to be collected does not count.
- * Workers are attached as they start, and asked through the page's session.
- */
-async function memoryProbe(page: Page) {
-  const cdp = await page.context().newCDPSession(page);
-  const workers = new Map<string, string>();
-  const replies = new Map<number, (message: { result?: HeapUsage }) => void>();
-  let nextId = 1;
-  cdp.on('Target.attachedToTarget', (event: { sessionId: string; targetInfo: { url: string } }) =>
-    workers.set(event.sessionId, event.targetInfo.url),
-  );
-  cdp.on('Target.receivedMessageFromTarget', (event: { message: string }) => {
-    const message = JSON.parse(event.message) as { id?: number; result?: HeapUsage };
-    if (message.id === undefined) return;
-    replies.get(message.id)?.(message);
-    replies.delete(message.id);
-  });
-  await cdp.send('Target.setAutoAttach', {
-    autoAttach: true,
-    waitForDebuggerOnStart: false,
-    flatten: false,
-  });
-  await cdp.send('HeapProfiler.enable');
-  /** Sends a DevTools command to a worker and waits for its answer. */
-  const inWorker = async (sessionId: string, method: string) => {
-    const id = nextId++;
-    const reply = new Promise<{ result?: HeapUsage }>((resolve) => replies.set(id, resolve));
-    await cdp.send('Target.sendMessageToTarget', {
-      sessionId,
-      message: JSON.stringify({ id, method }),
-    });
-    return reply;
-  };
-  return {
-    page: async () => {
-      await cdp.send('HeapProfiler.collectGarbage');
-      return memoryInUse((await cdp.send('Runtime.getHeapUsage')) as HeapUsage);
-    },
-    /** Null until the import worker has started. */
-    importWorker: async (): Promise<number | null> => {
-      const sessionId = [...workers].find(([, url]) => /import\.worker/.test(url))?.[0];
-      if (!sessionId) return null;
-      await inWorker(sessionId, 'HeapProfiler.collectGarbage');
-      const message = await inWorker(sessionId, 'Runtime.getHeapUsage');
-      return message.result ? memoryInUse(message.result) : null;
-    },
-  };
-}
-
-async function auditAccessibility(page: Page): Promise<void> {
-  // In WebKit, axe measures transparent (ghost) buttons against white in the dark theme, although
-  // the elements under them report the dark background they are drawn on; the same styles are
-  // checked for contrast in Chromium and Firefox.
-  const webkit = page.context().browser()?.browserType().name() === 'webkit';
-  // Audit settled states, not frames of a fade between them, in both themes.
-  for (const colorScheme of ['light', 'dark'] as const) {
-    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme });
-    const audit = new AxeBuilder({ page }).withTags(AXE_TAGS);
-    if (webkit) audit.disableRules(['color-contrast']);
-    const results = await audit.analyze();
-    expect(
-      results.violations.map((violation) => violation.id),
-      `${colorScheme} theme`,
-    ).toEqual([]);
-  }
 }
 
 test('imports a video from a link, transcribes it with the real model, and downloads Markdown', async ({
@@ -264,7 +138,9 @@ test('imports a batch of links in order, keeping the line that cannot be importe
     3,
   );
 
-  await expect(page.getByRole('status').filter({ hasText: 'Added 3 links' })).toHaveText(
+  // As shown in the form; the same words also go to the page's region for screen readers.
+  const form = page.getByRole('region', { name: 'Add media' });
+  await expect(form.getByRole('status').filter({ hasText: 'Added 3 links' })).toHaveText(
     'Added 3 links to the queue. 1 link could not be imported and is still in the box.',
   );
   await expect(box).toHaveValue('javascript:alert(1)');
@@ -486,38 +362,13 @@ test('imports an hour-long recording to storage without holding it in memory', a
   const started = Date.now();
   await importLink(page, `${MEDIA}/generated/long.wav?seconds=${seconds}&mbps=${mbps}&run=${run}`);
   const row = queueRows(page).first();
-  let pagePeak = pageBefore;
-  let workerPeak = 0;
-  let workerSamples = 0;
-  let status: string | null = null;
-  while (Date.now() - started < 120_000) {
-    pagePeak = Math.max(pagePeak, await memory.page());
-    const worker = await memory.importWorker();
-    if (worker !== null) {
-      workerPeak = Math.max(workerPeak, worker);
-      workerSamples += 1;
-    }
-    status = await row.getAttribute('data-import-status');
-    if (status === 'ready' || status === 'failed') break;
-    await page.waitForTimeout(100);
-  }
+  const { pagePeak, workerPeak, workerSamples } = await watchImport(row, memory);
   const elapsed = Date.now() - started;
-  expect(status).toBe('ready');
+  await expect(row).toHaveAttribute('data-import-status', 'ready');
   await expect(row).toContainText(new Date(seconds * 1000).toISOString().slice(11, 19));
 
-  const stored = await page.evaluate(async () => {
-    const root = await navigator.storage.getDirectory();
-    const folder = await root.getDirectoryHandle('transcriber-imports');
-    let total = 0;
-    for await (const handle of (
-      folder as unknown as { values(): AsyncIterable<FileSystemFileHandle> }
-    ).values()) {
-      total += (await handle.getFile()).size;
-    }
-    return total;
-  });
   // The whole recording is in the private file system, not in memory.
-  expect(stored).toBe(bytes);
+  expect(await storedImports(page)).toEqual([bytes]);
   expect(workerSamples).toBeGreaterThan(5);
   const pageGrowth = pagePeak - pageBefore;
   expect(pageGrowth).toBeLessThan(bytes / 10);

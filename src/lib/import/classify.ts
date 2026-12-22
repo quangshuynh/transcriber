@@ -1,3 +1,4 @@
+import { companionPage } from '../companion/pages';
 import { AUDIO_EXTENSIONS, VIDEO_EXTENSIONS, getExtension } from '../files/kinds';
 import type { PlatformId, UrlClassification } from './types';
 
@@ -140,10 +141,13 @@ export function pathExtension(url: URL): string | null {
 }
 
 /**
- * Judges from the address alone what a link points at: a page of a known video site, or
- * something that may be a media file (the server's answer decides; an extension is only a hint).
+ * Judges from the address alone what a link points at: a page the companion imports from, a page
+ * of a known video site, or something that may be a media file (the server's answer decides; an
+ * extension is only a hint, and pages such as /wiki/File:Speech.ogg have one too).
  */
 export function classifyUrl(url: URL): UrlClassification {
+  const page = companionPage(url);
+  if (page) return { kind: 'companion-page', ...page };
   const hostname = url.hostname.toLowerCase().replace(/\.$/, '');
   const extension = pathExtension(url);
   const mediaHint = extension

@@ -1,12 +1,13 @@
 /**
- * Media that enters the queue from somewhere other than a file the user picked: today a direct
- * link to a video or audio file. Retrieving the media (an import) is kept apart from transcribing
- * it: an imported recording becomes an ordinary file in the one transcription queue, and these
- * types describe where it came from and how its retrieval went.
+ * Media that enters the queue from somewhere other than a file the user picked: a direct link to
+ * a video or audio file, or a page that the optional companion retrieves the recording of.
+ * Retrieving the media (an import) is kept apart from transcribing it: an imported recording
+ * becomes an ordinary file in the one transcription queue, and these types describe where it came
+ * from and how its retrieval went.
  */
 
-/** Ways an import can be carried out. Only direct media links exist so far. */
-export type ImportProviderId = 'direct';
+/** Ways an import can be carried out: by the browser itself, or by the local companion. */
+export type ImportProviderId = 'direct' | 'companion';
 
 /** Video sites whose page addresses are recognized (their pages are not media files). */
 export type PlatformId =
@@ -28,6 +29,14 @@ export type UrlClassification =
       extension: string | null;
       /** Video or audio when the extension says so, otherwise unknown. */
       mediaHint: 'video' | 'audio' | null;
+    }
+  | {
+      /** A page the companion can retrieve the recording of. */
+      kind: 'companion-page';
+      /** The source's id in the companion's protocol, e.g. "internet-archive". */
+      source: string;
+      /** The website's name, e.g. "Internet Archive". */
+      sourceName: string;
     }
   | {
       kind: 'platform-page';
@@ -58,8 +67,10 @@ export interface MediaSourceDescriptor {
 export type ImportStatus =
   /** Waiting for a download slot. */
   | 'queued'
-  /** The request was sent; waiting for the server to answer. */
+  /** The request was sent; waiting for the server (or the companion) to answer. */
   | 'connecting'
+  /** The companion is retrieving the media; `companion` says how far it is. */
+  | 'retrieving'
   /** Receiving the media. */
   | 'downloading'
   /** The download finished; checking that it is complete and is media. */
@@ -75,6 +86,7 @@ export type ImportStatus =
 export const IMPORT_IN_PROGRESS: readonly ImportStatus[] = [
   'queued',
   'connecting',
+  'retrieving',
   'downloading',
   'validating',
 ];
@@ -114,9 +126,12 @@ export type ImportErrorCode =
   | 'cancelled'
   | 'unknown';
 
+/** A problem with the companion or reported by it; see lib/companion/errors.ts. */
+export type CompanionErrorCode = `companion-${string}`;
+
 /** A failed import, explained for the user. */
 export interface ImportErrorInfo {
-  code: ImportErrorCode;
+  code: ImportErrorCode | CompanionErrorCode;
   message: string;
   /** What the user can do about it. */
   hint?: string;
@@ -124,6 +139,24 @@ export interface ImportErrorInfo {
   status?: number;
   /** Whether trying the same link again could work. */
   retryable: boolean;
+  /** True when the browser cannot retrieve this media, but the companion may be able to. */
+  companionMayHelp?: boolean;
+}
+
+/** What the companion found out about a recording, beyond the file itself. */
+export interface SourceDetails {
+  /** The website it came from, e.g. "Internet Archive"; null for a direct link to a file. */
+  platform: string | null;
+  title: string | null;
+  /** Who made or uploaded it. */
+  creator: string | null;
+  /** The page it was retrieved from; null for a direct link to a file. */
+  webpageUrl: string | null;
+  durationSeconds: number | null;
+  /** Codec of the retrieved audio, e.g. "opus". */
+  codec: string | null;
+  /** Kept as it was, copied out of a video unchanged, or converted (without loss). */
+  preparation: 'original' | 'extracted' | 'converted';
 }
 
 /** Facts about the remote media, from the link and the server's answer. */
@@ -140,6 +173,8 @@ export interface RemoteMediaMetadata {
   finalDisplayUrl: string | null;
   /** Container recognized from the first bytes (e.g. "mp4", "webm"), or null. */
   container: string | null;
+  /** Only for media the companion retrieved. */
+  details?: SourceDetails;
 }
 
 /**
@@ -160,6 +195,18 @@ export interface ImportProgress {
   totalBytes: number | null;
 }
 
+/** How far the companion is with retrieving media, before the browser receives any of it. */
+export interface CompanionProgress {
+  stage: 'waiting' | 'checking' | 'retrieving' | 'preparing';
+  /** Bytes the companion received; none of them is in the browser yet. */
+  receivedBytes: number;
+  totalBytes: number | null;
+  /** How much of the recording is converted or copied, while preparing it. */
+  preparedSeconds: number | null;
+  /** Length of the recording, when the website says. */
+  durationSeconds: number | null;
+}
+
 /** How a URL import is going. */
 export interface ImportState {
   status: ImportStatus;
@@ -174,6 +221,8 @@ export interface ImportState {
   autoTranscribe: boolean;
   /** Where the media is kept while it is needed; null when nothing is stored. */
   storage: 'opfs' | 'memory' | null;
+  /** Set while the status is `retrieving`. */
+  companion?: CompanionProgress | null;
   startedAt: number | null;
   finishedAt: number | null;
 }
@@ -230,10 +279,10 @@ export function createRemoteSource(
   };
 }
 
-/** The status as the interface names it. */
-export const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = {
+const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = {
   queued: 'Waiting to import',
   connecting: 'Connecting',
+  retrieving: 'Retrieving',
   downloading: 'Downloading',
   validating: 'Validating media',
   ready: 'Imported',
@@ -241,3 +290,21 @@ export const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = {
   cancelled: 'Cancelled',
   interrupted: 'Interrupted',
 };
+
+const COMPANION_STAGE_LABELS: Record<CompanionProgress['stage'], string> = {
+  waiting: 'Waiting for companion',
+  checking: 'Retrieving details',
+  retrieving: 'Retrieving audio',
+  preparing: 'Preparing audio',
+};
+
+/** What an import is doing, as the interface names it. */
+export function importStatusLabel(source: Pick<RemoteSource, 'provider' | 'import'>): string {
+  const { status, companion } = source.import;
+  if (source.provider === 'companion') {
+    if (status === 'connecting') return 'Connecting to companion';
+    if (status === 'retrieving' && companion) return COMPANION_STAGE_LABELS[companion.stage];
+    if (status === 'downloading') return 'Transferring audio';
+  }
+  return IMPORT_STATUS_LABELS[status];
+}

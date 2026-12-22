@@ -37,8 +37,13 @@ export function PrivacyDetails() {
           sign-ins are sent with it, and it does not pass through any other server.
         </li>
         <li>
-          No media, audio, file names, or transcript text is sent anywhere. There is no server, no
-          account, no analytics, and no tracking cookies.
+          If you connect the optional companion, some links are downloaded by that app instead,
+          which runs on this computer. The website sees the same as above, and the recording goes
+          from the app to this page without leaving your computer.
+        </li>
+        <li>
+          No media, audio, file names, or transcript text is sent anywhere. This site has no server
+          that receives your data, no accounts, no analytics, and no tracking cookies.
         </li>
       </ul>
       <h3>What is stored on this device</h3>
@@ -55,6 +60,11 @@ export function PrivacyDetails() {
           finished it is deleted the next time the page opens. With history on, the links themselves
           are kept so an interrupted import can continue, except links with access tokens or
           signatures, which are never stored.
+        </li>
+        <li>
+          If you use the companion, its connection to this page, until you disconnect it or close
+          the tab. The app keeps recordings in a temporary folder until this page has them, and for
+          a few hours at most.
         </li>
         <li>Your settings, such as theme and preferred model.</li>
       </ul>

@@ -3,6 +3,7 @@ import { TriangleExclamationPoint } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { AddMedia, type AddMode } from './components/AddMedia';
 import { Announcer } from './components/Announcer';
+import { CompanionPanel } from './components/CompanionPanel';
 import { ConfirmDialog, type Confirmation } from './components/ConfirmDialog';
 import { Dialog } from './components/Dialog';
 import { ExportPanel } from './components/ExportPanel';
@@ -23,11 +24,13 @@ import { SettingsDialog } from './components/SettingsDialog';
 import { TranscriptionOptions } from './components/TranscriptionOptions';
 import { TranscriptEditor } from './components/TranscriptEditor';
 import { UrlImport } from './components/UrlImport';
+import { useCompanionDetection } from './hooks/useCompanionDetection';
 import { useModelCacheStatus } from './hooks/useModelCache';
 import { useProbeQueue } from './hooks/useProbeQueue';
 import { useTheme } from './hooks/useTheme';
 import { useWindowFileDrop } from './hooks/useWindowFileDrop';
 import { announce } from './lib/announcer';
+import { companionSupport } from './lib/companion/permission';
 import {
   addFilesButton,
   firstButton,
@@ -40,9 +43,11 @@ import { detectCapabilities } from './lib/gpu/capabilities';
 import { classifyInferenceError } from './lib/gpu/errors';
 import type { ModelId } from './lib/models/registry';
 import { effectiveDevice, effectiveModelId, getEngineManager } from './services/engine';
+import { isConnected, useCompanion } from './state/companion';
 import { ACTIVE_STATUSES } from './state/job';
 import { awaitingMedia, isImporting, isItemReady, needsImport } from './state/selectors';
 import { useAppStore } from './state/store';
+import { companion } from './services/companion';
 import { importManager } from './services/import-manager';
 import { transcriptionController } from './services/transcription-controller';
 import { claimJob, syncJobClaims } from './services/job-locks';
@@ -90,6 +95,18 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [addMode, setAddMode] = useState<AddMode>('files');
+  const [support] = useState(companionSupport);
+  const companionState = useCompanion();
+  // Only people who import from links ever hear about the companion.
+  useCompanionDetection(addMode === 'url' && support === 'supported');
+
+  /** Connects the companion where its progress can be followed: in the panel of the URL tab. */
+  const connectCompanion = useCallback(() => {
+    setAddMode('url');
+    void companion.connect();
+    // Once the tab is shown. Focusing the panel's button also scrolls it into view.
+    setTimeout(() => document.querySelector<HTMLElement>('[data-companion] button')?.focus(), 0);
+  }, []);
 
   const items = useAppStore((state) => state.items);
   const addFiles = useAppStore((state) => state.addFiles);
@@ -363,6 +380,21 @@ export function App() {
           mainLandmark,
         );
       },
+      onUseCompanion: (id) => {
+        const item = find(id);
+        void importManager.importWithCompanion(id).then((outcome) => {
+          if (outcome === 'waiting') {
+            connectCompanion();
+          } else if (outcome === 'started') {
+            if (item) announce(`Importing ${sanitizeDisplayName(item.name)} with the companion.`);
+            focusAfterRender(
+              () => rowControl(id, '[data-cancel-import]'),
+              () => rowControl(id, '[data-remove]'),
+              mainLandmark,
+            );
+          }
+        });
+      },
       onReplaceLink: async (id, descriptor) => {
         const replaced = await importManager.replaceUrl(id, descriptor);
         if (replaced) {
@@ -383,7 +415,7 @@ export function App() {
         announce(count === 1 ? 'Importing 1 link again.' : `Importing ${count} links again.`);
       },
     };
-  }, [resumeItem]);
+  }, [resumeItem, connectCompanion]);
 
   const loadModel = useCallback(
     (id: ModelId) => {
@@ -504,6 +536,23 @@ export function App() {
               }
               allowPrivateNetwork={settings.allowLocalNetworkImports}
               compact={items.length > 0}
+              companion={{
+                connected: isConnected(companionState),
+                support,
+                onConnect: connectCompanion,
+                panel: (
+                  <CompanionPanel
+                    {...companionState}
+                    support={support}
+                    port={settings.companionPort}
+                    onConnect={connectCompanion}
+                    onConfirm={(code) => void companion.confirm(code)}
+                    onCancel={() => companion.cancel()}
+                    onDisconnect={() => void companion.disconnect()}
+                    onPortChange={(companionPort) => updateSettings({ companionPort })}
+                  />
+                ),
+              }}
             />
           }
         />
@@ -519,6 +568,13 @@ export function App() {
           items={items}
           queue={queue}
           selectedItemId={shownItem?.id ?? null}
+          companion={
+            support !== 'supported'
+              ? 'unsupported'
+              : isConnected(companionState)
+                ? 'connected'
+                : 'disconnected'
+          }
           actions={queueActions}
         />
 

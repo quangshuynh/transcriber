@@ -4,6 +4,10 @@ test-results
 playwright-report
 blob-report
 node_modules
+.venv*
+.mypy_cache
+.pytest_cache
+.ruff_cache
 package-lock.json
 .cache
 bench-results

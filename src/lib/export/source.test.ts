@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { checkMediaUrl } from '../import/url';
-import { createRemoteSource } from '../import/types';
+import { createRemoteSource, type SourceDetails } from '../import/types';
 import { itemOrigin } from '../../services/exports';
 import { buildExportDocument, type DocumentInput, type ExportOrigin } from './document';
 import { exportTranscript, markdownPreset, type ExportFormat } from './index';
@@ -129,6 +129,83 @@ describe('source links in exports', () => {
       sizeBytes: 52_428_800,
       container: 'mp4',
       importedAt: '2026-12-13T09:30:00.000Z',
+    });
+  });
+
+  describe('of recordings the companion retrieved', () => {
+    const PAGE = 'https://archive.org/details/town-hall';
+    const DETAILS: SourceDetails = {
+      platform: 'Internet Archive',
+      title: 'Town hall: *first* evening?',
+      creator: 'City of [Example]',
+      webpageUrl: PAGE,
+      durationSeconds: 5075.6,
+      codec: 'mp3',
+      preparation: 'original',
+    };
+    const recording = (details: Partial<SourceDetails> = {}) =>
+      doc({
+        sourceName: 'Town hall first evening.mp3',
+        origin: origin(PAGE, { details: { ...DETAILS, ...details } }),
+      });
+
+    it('names the title, the website and the creator in Markdown', () => {
+      const file = exportTranscript(recording(), 'md', OPTIONS);
+      expect(file.filename).toBe('Town hall first evening.md');
+      expect(file.content.split('\n').slice(0, 8)).toEqual([
+        '# Town hall: \\*first\\* evening?',
+        '',
+        `- Source: ${PAGE}`,
+        '- Website: Internet Archive',
+        '- Creator: City of \\[Example\\]',
+        '- Duration: 01:24:36',
+        '- Language: English',
+        '',
+      ]);
+    });
+
+    it('names them in plain text too, and leaves out what is not known', () => {
+      expect(exportTranscript(recording({ creator: null }), 'txt', OPTIONS).content).toMatch(
+        /^Source: https:\/\/archive\.org\/details\/town-hall\nWebsite: Internet Archive\nDuration:/,
+      );
+    });
+
+    it('keeps the original apart from the audio made of it in JSON', () => {
+      const json = JSON.parse(exportTranscript(recording(), 'json', OPTIONS).content);
+      expect(json.version).toBe(1);
+      expect(json.source).toMatchObject({
+        name: 'Town hall first evening.mp3',
+        type: 'url',
+        url: PAGE,
+        importedAt: '2026-12-13T09:30:00.000Z',
+        provider: 'companion',
+        original: {
+          title: 'Town hall: *first* evening?',
+          platform: 'Internet Archive',
+          creator: 'City of [Example]',
+          webpageUrl: PAGE,
+          durationSec: 5075.6,
+        },
+        audio: { codec: 'mp3', preparation: 'original' },
+      });
+    });
+
+    it('does not say where it came from when links are turned off', () => {
+      for (const format of ['md', 'txt', 'json', 'srt', 'vtt'] as ExportFormat[]) {
+        const off = { ...OPTIONS, includeSourceUrl: false };
+        const { content } = exportTranscript(recording(), format, off);
+        expect(content).not.toMatch(/archive|Example\W|Creator|Website/i);
+      }
+    });
+
+    it('cleans what the website said', () => {
+      const markdown = exportTranscript(
+        recording({ title: 'Evening\u202e\n# Not a heading', creator: ' \u200b ' }),
+        'md',
+        OPTIONS,
+      ).content;
+      expect(markdown).toMatch(/^# Evening # Not a heading\n\n- Source/);
+      expect(markdown).not.toContain('Creator');
     });
   });
 

@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { addFiles, expect, queueRows, test } from './support/fixtures';
+import { importLink, openUrlImport } from './support/links';
 
 test('fits a phone screen without sideways scrolling', async ({ page }) => {
   await page.goto('./');
@@ -78,4 +79,17 @@ test('imports from a link on a phone screen, keeping long links inside it', asyn
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
   expect(results.violations.map((violation) => violation.id)).toEqual([]);
+});
+
+test('explains that pages for the companion need a computer', async ({ page, network }) => {
+  await page.goto('./');
+  await openUrlImport(page);
+  // There is no companion for phones, so it is not offered.
+  await expect(page.getByRole('region', { name: 'Companion' })).toHaveCount(0);
+  await importLink(page, 'https://commons.wikimedia.org/wiki/File:Kennedy_berliner.ogg');
+  const notice = page.getByRole('form', { name: 'Import from URL' }).getByRole('alert');
+  await expect(notice).toContainText('Recordings on Wikimedia Commons pages are imported through');
+  await expect(notice).toContainText('an app for computers with Windows, macOS, or Linux');
+  await expect(page.getByRole('button', { name: /companion/i })).toHaveCount(0);
+  expect(network.companion).toEqual([]);
 });

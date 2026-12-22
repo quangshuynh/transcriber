@@ -70,6 +70,17 @@ export function canRetryImport(item: QueueItem): boolean {
   return needsImport(item) && Boolean(item.source?.url);
 }
 
+/** True when the browser could not download an item's link, but the companion may be able to. */
+export function canUseCompanion(item: QueueItem): boolean {
+  return (
+    canRetryImport(item) &&
+    item.source?.provider !== 'companion' &&
+    item.source?.import.error?.companionMayHelp === true &&
+    // A transcript can only be continued with the same file, not with another copy of its sound.
+    item.job.segments.length === 0
+  );
+}
+
 /**
  * True while a waiting file is still being inspected or imported: the queue keeps running for it
  * instead of finishing, so a file added (or still being checked or downloaded) when Transcribe

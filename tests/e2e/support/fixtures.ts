@@ -46,30 +46,43 @@ export function longRecording(): string {
   return path;
 }
 
+export interface TestOptions {
+  /** Where the model runs: the CPU, or the GPU in the opt-in GPU project (E2E_GPU=1). */
+  device: 'wasm' | 'webgpu';
+  /**
+   * The port of the companion a test runs. Without one, the default port answers like that of a
+   * computer without a companion, also when the developer has one running.
+   */
+  companionPort: number | null;
+  /** Where the production build is served. */
+  previewUrl: string;
+}
+
 interface Network {
   /** Requests that tried to reach a host other than the test server or the model host. */
   blocked: string[];
   /** Model files served from the local cache. */
   served: string[];
-  /** Requests other than GET (nothing may be uploaded). */
+  /** Requests other than GET (nothing may be uploaded), except those to the companion. */
   uploads: string[];
+  /** Requests to the companion, with what they sent. */
+  companion: { route: string; body: string | null }[];
 }
+
+const DEFAULT_COMPANION_PORT = 28726;
 
 /**
  * Every test runs on the CPU with Whisper Tiny, with network access limited to the app itself
  * and the (locally served) model files. After each test, it checks that nothing tried to reach
  * another host, nothing was uploaded, and no errors reached the console.
  */
-export const test = base.extend<{
-  network: Network;
-  consoleErrors: string[];
-  /** Where the model runs: the CPU, or the GPU in the opt-in GPU project (E2E_GPU=1). */
-  device: 'wasm' | 'webgpu';
-}>({
+export const test = base.extend<TestOptions & { network: Network; consoleErrors: string[] }>({
   device: ['wasm', { option: true }],
+  companionPort: [null, { option: true }],
+  previewUrl: ['', { option: true }],
   // Auto fixtures: set up before every test (before the page loads), checked after it.
   network: [
-    async ({ context, device }, use) => {
+    async ({ context, device, companionPort }, use) => {
       await context.addInitScript((preferred) => {
         if (!localStorage.getItem('transcriber.settings')) {
           localStorage.setItem(
@@ -78,9 +91,17 @@ export const test = base.extend<{
           );
         }
       }, device);
-      const network: Network = { ...(await routeNetwork(context)), uploads: [] };
+      const network: Network = { ...(await routeNetwork(context)), uploads: [], companion: [] };
+      const companion = `http://127.0.0.1:${companionPort ?? DEFAULT_COMPANION_PORT}`;
+      if (companionPort === null) {
+        await context.route(`${companion}/**`, (route) => route.abort('connectionrefused'));
+      }
       context.on('request', (request) => {
-        if (request.method() !== 'GET' && request.method() !== 'HEAD') {
+        const url = new URL(request.url());
+        if (url.origin === companion) {
+          const route = `${request.method()} ${url.pathname}`;
+          network.companion.push({ route, body: request.postData() });
+        } else if (request.method() !== 'GET' && request.method() !== 'HEAD') {
           network.uploads.push(`${request.method()} ${request.url()}`);
         }
       });
@@ -91,10 +112,13 @@ export const test = base.extend<{
     { auto: true },
   ],
   consoleErrors: [
-    async ({ page }, use) => {
+    async ({ page, companionPort }, use) => {
       const errors: string[] = [];
+      const companion = `http://127.0.0.1:${companionPort ?? DEFAULT_COMPANION_PORT}/`;
       page.on('console', (message) => {
-        if (message.type() === 'error') errors.push(message.text());
+        // The browser logs it by itself when the companion does not answer, or refuses.
+        const expected = message.location().url.startsWith(companion);
+        if (message.type() === 'error' && !expected) errors.push(message.text());
       });
       page.on('pageerror', (error) => errors.push(String(error)));
       await use(errors);

@@ -23,6 +23,11 @@ describe('sanitizeDisplayName', () => {
     expect(sanitizeDisplayName('\u202E\u0000 ')).toBe('Untitled file');
   });
 
+  it('keeps zero-width characters inside words, but not a name made only of them', () => {
+    expect(sanitizeDisplayName('می\u200cخواهم.mp3')).toBe('می\u200cخواهم.mp3');
+    expect(sanitizeDisplayName(' \u200b\ufeff ')).toBe('Untitled file');
+  });
+
   it('does not treat HTML as markup (escaping is left to React)', () => {
     expect(sanitizeDisplayName('<img src=x onerror=alert(1)>.mp4')).toBe(
       '<img src=x onerror=alert(1)>.mp4',

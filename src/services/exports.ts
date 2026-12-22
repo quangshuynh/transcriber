@@ -42,6 +42,7 @@ export function itemOrigin(item: Pick<ExportSource, 'source' | 'size'>): ExportO
     sizeBytes: size ?? source.metadata?.totalBytes ?? null,
     container: source.metadata?.container ?? null,
     importedAt: source.importedAt,
+    details: source.metadata?.details ?? null,
   };
 }
 

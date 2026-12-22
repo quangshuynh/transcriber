@@ -1,4 +1,7 @@
 import { announce } from '../lib/announcer';
+import type { CompanionAccess } from '../lib/companion/client';
+import { companionRequired, needsConnection } from '../lib/companion/errors';
+import { companionPage } from '../lib/companion/pages';
 import { guessMediaKind } from '../lib/files/kinds';
 import type { DownloadResult, StorageKind } from '../lib/import/download-handlers';
 import { describeImportError } from '../lib/import/errors';
@@ -16,12 +19,14 @@ import type { ResumeInfo } from '../lib/import/retrieve';
 import { importFolderExists } from '../lib/import/storage';
 import { tryTransition } from '../lib/jobs/state-machine';
 import { sanitizeDisplayName } from '../lib/text/sanitize';
+import { isConnected, useCompanion } from '../state/companion';
 import type { JobState } from '../state/job';
-import { canRetryImport, isImporting, needsImport } from '../state/selectors';
+import { canRetryImport, canUseCompanion, isImporting, needsImport } from '../state/selectors';
 import { IMPORT_CONCURRENCY_CHOICES } from '../state/settings';
 import { useAppStore, type AddRemoteSummary } from '../state/store';
 import type { QueueItem } from '../state/types';
-import { createWorkerImportBackend, type ImportBackend } from './import-backend';
+import { companion } from './companion';
+import { sharedImportBackend, type ImportBackend } from './import-backend';
 import { jobsOpenElsewhere } from './job-locks';
 import { transcriptionController } from './transcription-controller';
 
@@ -33,8 +38,20 @@ export interface QueueControl {
   cancelJob(itemId: string): void;
 }
 
+/** What the import manager needs from the connection to the companion. */
+export interface CompanionLink {
+  /** How to reach the companion; null while this tab has no session with it. */
+  access(): CompanionAccess | null;
+  /** Reports the failure of an import, which may mean that the connection is gone. */
+  noticeLoss(code: string): void;
+}
+
+const NO_COMPANION: CompanionLink = { access: () => null, noticeLoss: () => undefined };
+
 export interface ImportManagerOptions {
   queue: QueueControl;
+  /** The optional companion, for links that the browser cannot download itself. */
+  companion?: CompanionLink;
   /** Creates the download backend on first use (by default, the import worker). */
   createBackend?: () => ImportBackend;
   /**
@@ -70,6 +87,11 @@ function resumeInfo(metadata: RemoteMediaMetadata | null, storedBytes: number): 
     : null;
 }
 
+/** True while an import is under way but has not delivered anything yet. */
+function awaitingResponse(state: ImportState): boolean {
+  return state.status === 'connecting' || state.status === 'retrieving';
+}
+
 /** True while an item's import has not been cancelled, removed, or finished meanwhile. */
 function stillImporting(itemId: string): boolean {
   const item = findItem(itemId);
@@ -89,12 +111,17 @@ function clampConcurrency(value: number): number {
  * fails its own item, and every change is driven through the store so the interface, the queue,
  * and persistence all see the same state.
  *
+ * Some links are imported through the companion, an optional app on the user's computer: pages
+ * it knows, and links the user passes on to it after the browser could not download them. An
+ * import that fails because the companion is not connected continues once it is.
+ *
  * Stored media is released when it is no longer needed: when its item is removed or its job is
  * cancelled. Media of a finished transcript stays for this session (for playback while editing)
  * and is cleaned up the next time the app starts.
  */
 export class ImportManager {
   private readonly queue: QueueControl;
+  private readonly companion: CompanionLink;
   private readonly createBackend: () => ImportBackend;
   private readonly storedMediaMayExist: () => Promise<boolean>;
   private backendInstance: ImportBackend | null = null;
@@ -102,10 +129,13 @@ export class ImportManager {
   private readonly running = new Map<string, Promise<void>>();
   /** Items whose stored media is being attached again after a reload (not announced). */
   private readonly reattaching = new Set<string>();
+  /** Items to import as soon as the companion is connected (in this visit; not after a reload). */
+  private readonly awaitingCompanion = new Set<string>();
 
   constructor(options: ImportManagerOptions) {
     this.queue = options.queue;
-    this.createBackend = options.createBackend ?? (() => createWorkerImportBackend());
+    this.companion = options.companion ?? NO_COMPANION;
+    this.createBackend = options.createBackend ?? sharedImportBackend;
     this.storedMediaMayExist = options.storedMediaMayExist ?? importFolderExists;
   }
 
@@ -128,8 +158,17 @@ export class ImportManager {
         queueMicrotask(() => this.schedule());
       }
     });
+    const unsubscribeCompanion = useCompanion.subscribe((state, previous) => {
+      if (!isConnected(state) || isConnected(previous)) return;
+      const waiting = [...this.awaitingCompanion];
+      this.awaitingCompanion.clear();
+      for (const itemId of waiting) void this.importWithCompanion(itemId);
+    });
     queueMicrotask(() => this.schedule());
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      unsubscribeCompanion();
+    };
   }
 
   /**
@@ -171,6 +210,7 @@ export class ImportManager {
   retry(itemId: string): boolean {
     const item = findItem(itemId);
     if (!item?.source || !canRetryImport(item)) return false;
+    this.awaitingCompanion.delete(itemId);
     useAppStore.getState().updateItem(itemId, (current) => {
       if (!current.source) return current;
       const status = current.job.status;
@@ -197,6 +237,35 @@ export class ImportManager {
     this.schedule();
     if (item.source.import.autoTranscribe) this.queue.startIfIdle();
     return true;
+  }
+
+  /**
+   * Imports an item through the companion: one that needs it, or one whose link the browser could
+   * not download itself. Without a connection the item is left as it is, `waiting`, and imported
+   * as soon as there is one. Returns null when it cannot be imported that way.
+   */
+  async importWithCompanion(itemId: string): Promise<'started' | 'waiting' | null> {
+    const item = findItem(itemId);
+    if (!item?.source || !canRetryImport(item)) return null;
+    const switching = item.source.provider !== 'companion';
+    if (switching && !canUseCompanion(item)) return null;
+    if (!isConnected(useCompanion.getState()) || !this.companion.access()) {
+      this.awaitingCompanion.add(itemId);
+      return 'waiting';
+    }
+    if (switching) {
+      // What the browser got of it may not be the start of what the companion delivers.
+      await this.backend()
+        .remove(itemId)
+        .catch(() => undefined);
+      this.updateSource(itemId, (source) => ({
+        ...source,
+        provider: 'companion',
+        metadata: null,
+        import: { ...source.import, receivedBytes: 0, totalBytes: null, storage: null },
+      }));
+    }
+    return this.retry(itemId) ? 'started' : null;
   }
 
   /** Imports again every link whose download failed or was interrupted; returns how many. */
@@ -227,7 +296,7 @@ export class ImportManager {
       );
     if (taken) return false;
     await this.backend()
-      .remove(itemId)
+      .remove(itemId, this.accessToCopy(item))
       .catch(() => undefined);
     useAppStore.getState().updateItem(itemId, (current) =>
       current.source
@@ -235,6 +304,7 @@ export class ImportManager {
             ...current,
             source: {
               ...current.source,
+              provider: descriptor.provider,
               url: descriptor.url,
               displayUrl: descriptor.displayUrl,
               host: descriptor.host,
@@ -397,14 +467,26 @@ export class ImportManager {
     this.updateSource(itemId, (source) => ({ ...source, import: update(source.import) }));
   }
 
+  /**
+   * Access to the companion when it may still have a copy of an item's media, to delete it. It
+   * does that by itself once the media is here.
+   */
+  private accessToCopy(item: QueueItem): CompanionAccess | null {
+    const source = item.source;
+    return source?.provider === 'companion' &&
+      !['validating', 'ready', 'cancelled'].includes(source.import.status)
+      ? this.companion.access()
+      : null;
+  }
+
   /** Downloads an item's media once; a worker that stops counts as an interrupted download. */
   private async attempt(
-    request: { itemId: string; url: string; host: string },
+    request: { itemId: string; url: string; host: string; companion: CompanionAccess | null },
     resume: ResumeInfo | null,
     storage: StorageKind | null,
   ): Promise<DownloadResult> {
     const { itemId } = request;
-    this.updateImport(itemId, (state) => ({ ...state, status: 'connecting' }));
+    this.updateImport(itemId, (state) => ({ ...state, status: 'connecting', companion: null }));
     try {
       return await this.backend().download(
         {
@@ -413,15 +495,29 @@ export class ImportManager {
           resume,
         },
         {
+          onStage: ({ title, ...companion }) =>
+            useAppStore.getState().updateItem(itemId, (item) =>
+              item.source && awaitingResponse(item.source.import)
+                ? {
+                    ...item,
+                    name: title ?? item.name,
+                    source: {
+                      ...item.source,
+                      import: { ...item.source.import, status: 'retrieving', companion },
+                    },
+                  }
+                : item,
+            ),
           onResponse: (event) =>
             this.updateSource(itemId, (current) =>
-              current.import.status === 'connecting'
+              awaitingResponse(current.import)
                 ? {
                     ...current,
                     metadata: event.metadata,
                     import: {
                       ...current.import,
                       status: 'downloading',
+                      companion: null,
                       receivedBytes: event.resumedFrom,
                       totalBytes: event.metadata.totalBytes,
                       storage: event.storage,
@@ -464,6 +560,18 @@ export class ImportManager {
       this.fail(itemId, describeImportError('expired'), 0);
       return;
     }
+    const access = source.provider === 'companion' ? this.companion.access() : null;
+    if (source.provider === 'companion' && !access) {
+      const { receivedBytes, storage } = source.import;
+      const page = companionPage(new URL(url));
+      this.fail(
+        itemId,
+        companionRequired(page?.sourceName ?? null),
+        receivedBytes,
+        storage ?? undefined,
+      );
+      return;
+    }
     this.updateImport(itemId, (state) => ({
       ...state,
       attempts: state.attempts + 1,
@@ -471,7 +579,7 @@ export class ImportManager {
       startedAt: Date.now(),
       finishedAt: null,
     }));
-    const request = { itemId, url, host: source.host };
+    const request = { itemId, url, host: source.host, companion: access };
     let result = await this.attempt(
       request,
       resumeInfo(source.metadata, source.import.receivedBytes),
@@ -568,6 +676,7 @@ export class ImportManager {
                 ...item.source.import,
                 status: 'failed',
                 error,
+                companion: null,
                 receivedBytes: keep ? storedBytes : 0,
                 storage: keep ? storage : null,
                 finishedAt,
@@ -577,10 +686,13 @@ export class ImportManager {
         : item,
     );
     if (!keep) {
+      // Only what is stored here: the companion keeps its copy for a retry, if one makes sense.
       void this.backend()
         .remove(itemId)
         .catch(() => undefined);
     }
+    if (needsConnection(error)) this.awaitingCompanion.add(itemId);
+    this.companion.noticeLoss(error.code);
     const name = sanitizeDisplayName(findItem(itemId)?.name ?? 'Import');
     announce(`${name}: ${error.message}`, 'assertive');
   }
@@ -596,12 +708,14 @@ export class ImportManager {
       if (!before.source) continue;
       const after = current.get(before.id);
       if (!after?.source) {
+        this.awaitingCompanion.delete(before.id);
         void this.backend()
-          .remove(before.id)
+          .remove(before.id, this.accessToCopy(before))
           .catch(() => undefined);
         continue;
       }
       if (after.job.status === 'cancelled' && before.job.status !== 'cancelled') {
+        this.awaitingCompanion.delete(after.id);
         queueMicrotask(() => void this.release(after.id));
       } else if (
         after.job.status === 'completed' &&
@@ -639,6 +753,8 @@ export class ImportManager {
 
   /** Detaches an item's media and deletes the stored copy (stopping its download first). */
   private async dropMedia(itemId: string, update: Partial<ImportState>): Promise<void> {
+    const item = findItem(itemId);
+    const access = item ? this.accessToCopy(item) : null;
     useAppStore.getState().updateItem(itemId, (latest) =>
       latest.source
         ? {
@@ -646,13 +762,13 @@ export class ImportManager {
             file: null,
             source: {
               ...latest.source,
-              import: { ...latest.source.import, ...update, storage: null },
+              import: { ...latest.source.import, companion: null, ...update, storage: null },
             },
           }
         : latest,
     );
     await this.backend()
-      .remove(itemId)
+      .remove(itemId, access)
       .catch(() => undefined);
   }
 
@@ -685,4 +801,4 @@ export class ImportManager {
   }
 }
 
-export const importManager = new ImportManager({ queue: transcriptionController });
+export const importManager = new ImportManager({ queue: transcriptionController, companion });

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { MediaSourceDescriptor } from '../lib/import/types';
 import { createRemoteItem, type AddRemoteSummary } from '../state/store';
-import { UrlImport } from './UrlImport';
+import { UrlImport, type CompanionAccessory } from './UrlImport';
 
 /** Accepts every link once, the way the queue does. */
 function queue() {
@@ -25,18 +25,29 @@ function queue() {
   );
 }
 
-function setup(options: { allowPrivateNetwork?: boolean } = {}) {
+function setup(
+  options: { allowPrivateNetwork?: boolean; companion?: Partial<CompanionAccessory> } = {},
+) {
   const onImport = queue();
+  const onConnect = vi.fn();
   const user = userEvent.setup();
-  render(
+  const element = (companion: Partial<CompanionAccessory> = {}) => (
     <UrlImport
       onImport={onImport}
       allowPrivateNetwork={options.allowPrivateNetwork ?? false}
       compact={false}
-    />,
+      companion={{ connected: false, support: 'supported', onConnect, ...companion }}
+    />
   );
+  const { rerender } = render(element(options.companion));
   const input = screen.getByRole('textbox', { name: 'Link to a video or audio file' });
-  return { onImport, user, input };
+  return {
+    onImport,
+    onConnect,
+    user,
+    input,
+    connect: () => rerender(element({ connected: true })),
+  };
 }
 
 describe('UrlImport', () => {
@@ -81,6 +92,35 @@ describe('UrlImport', () => {
     await user.type(input, 'x');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(input).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('keeps a link that needs the companion until that is connected', async () => {
+    const { onImport, onConnect, user, input, connect } = setup();
+    await user.type(input, 'https://archive.org/details/town-hall{Enter}');
+    expect(onImport).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Recordings on Internet Archive pages are imported through the companion, which is not connected.',
+    );
+    expect(input).not.toHaveAttribute('aria-invalid');
+    expect(input).toHaveValue('https://archive.org/details/town-hall');
+    await user.click(screen.getByRole('button', { name: 'Connect companion' }));
+    expect(onConnect).toHaveBeenCalledTimes(1);
+
+    connect();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.type(input, '{Enter}');
+    expect(onImport.mock.calls[0]?.[0][0]).toMatchObject({
+      provider: 'companion',
+      host: 'archive.org',
+      classification: { sourceName: 'Internet Archive' },
+    });
+  });
+
+  it('says so where the companion cannot be used', async () => {
+    const { user, input } = setup({ companion: { support: 'mobile' } });
+    await user.type(input, 'https://commons.wikimedia.org/wiki/File:Speech.ogg{Enter}');
+    expect(screen.getByRole('alert')).toHaveTextContent('app for computers with Windows, macOS');
+    expect(screen.queryByRole('button', { name: 'Connect companion' })).not.toBeInTheDocument();
   });
 
   it('refuses unsafe links before anything is requested', async () => {

@@ -1,6 +1,17 @@
-import { ClipboardPaste, CircleX } from 'lucide-react';
-import { useId, useMemo, useRef, useState, type ClipboardEvent, type FormEvent } from 'react';
+import { ClipboardPaste, CircleX, Plug } from 'lucide-react';
+import {
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { announce } from '../lib/announcer';
+import { companionRequired } from '../lib/companion/errors';
+import type { CompanionSupport } from '../lib/companion/permission';
+import { COMPANION_PAGE_NAMES } from '../lib/companion/pages';
 import type { ImportErrorInfo, MediaSourceDescriptor } from '../lib/import/types';
 import { pageRules } from '../lib/import/page-rules';
 import { checkMediaUrl } from '../lib/import/url';
@@ -18,10 +29,28 @@ export interface UrlImportProps {
   allowPrivateNetwork: boolean;
   /** Shorter layout once files are queued. */
   compact: boolean;
+  /** The optional companion, which some links need. */
+  companion: CompanionAccessory;
 }
 
-/** A message under the link field: an error, or a hint (for example about the clipboard). */
-type Feedback = { kind: 'error'; info: Pick<ImportErrorInfo, 'message' | 'hint'> } | null;
+export interface CompanionAccessory {
+  connected: boolean;
+  support: CompanionSupport;
+  onConnect: () => void;
+  /** Its connection, shown at the end of the card. */
+  panel?: ReactNode;
+}
+
+/**
+ * A message under the link field: an error, a hint (for example about the clipboard), or that the
+ * link needs the companion.
+ */
+type Feedback = {
+  kind: 'error' | 'companion';
+  info: Pick<ImportErrorInfo, 'message' | 'hint'>;
+} | null;
+
+const PAGE_NAMES = COMPANION_PAGE_NAMES.join(' and ');
 
 const EMPTY: Feedback = {
   kind: 'error',
@@ -49,7 +78,7 @@ function linesOf(text: string): string[] {
  * addresses, pages of video sites), so most mistakes are explained before anything is
  * requested; the import itself then runs in the queue.
  */
-export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportProps) {
+export function UrlImport({ onImport, allowPrivateNetwork, compact, companion }: UrlImportProps) {
   const id = useId();
   const inputId = `${id}-url`;
   const feedbackId = `${id}-feedback`;
@@ -63,6 +92,17 @@ export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportP
   const [batchText, setBatchText] = useState('');
   const batchRef = useRef<HTMLTextAreaElement>(null);
   const rules = useMemo(() => pageRules(allowPrivateNetwork), [allowPrivateNetwork]);
+  // Connecting solves this one.
+  const shown = feedback?.kind === 'companion' && companion.connected ? null : feedback;
+
+  /** What stands in the way of importing a link, if anything. */
+  const problemWith = (check: ReturnType<typeof checkMediaUrl>): Feedback => {
+    if (!check.ok) return { kind: 'error', info: check.error };
+    const { provider, classification } = check.descriptor;
+    if (provider !== 'companion' || companion.connected) return null;
+    const source = classification.kind === 'companion-page' ? classification.sourceName : null;
+    return { kind: 'companion', info: companionRequired(source, companion.support) };
+  };
 
   /** Several links go to the list for importing several at once (added after what is there). */
   const openBatch = (lines: readonly string[]) => {
@@ -81,8 +121,9 @@ export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportP
       return;
     }
     const check = checkMediaUrl(text, rules);
-    if (!check.ok) {
-      setFeedback({ kind: 'error', info: check.error });
+    const problem = problemWith(check);
+    if (!check.ok || problem) {
+      setFeedback(problem);
       inputRef.current?.focus();
       return;
     }
@@ -136,8 +177,7 @@ export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportP
       return;
     }
     setText(first);
-    const check = checkMediaUrl(first, rules);
-    setFeedback(check.ok ? null : { kind: 'error', info: check.error });
+    setFeedback(problemWith(checkMediaUrl(first, rules)));
     inputRef.current?.focus();
   };
 
@@ -149,7 +189,7 @@ export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportP
     openBatch(lines);
   };
 
-  const describedBy = [feedback ? feedbackId : null, helpId].filter(Boolean).join(' ');
+  const describedBy = [shown ? feedbackId : null, helpId].filter(Boolean).join(' ');
 
   return (
     <div className="url-import" data-compact={compact || undefined}>
@@ -170,7 +210,7 @@ export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportP
             spellCheck={false}
             placeholder="https://example.com/video.mp4"
             value={text}
-            aria-invalid={feedback?.kind === 'error' || undefined}
+            aria-invalid={shown?.kind === 'error' || undefined}
             aria-describedby={describedBy}
             data-add-files
             onChange={(event) => {
@@ -184,12 +224,29 @@ export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportP
             Paste from clipboard
           </button>
         </div>
-        {feedback ? (
-          <div id={feedbackId} className="notice notice--error" role="alert">
-            <CircleX size={16} aria-hidden="true" />
+        {shown ? (
+          <div
+            id={feedbackId}
+            className={shown.kind === 'error' ? 'notice notice--error' : 'notice'}
+            role="alert"
+          >
+            {shown.kind === 'error' ? (
+              <CircleX size={16} aria-hidden="true" />
+            ) : (
+              <Plug size={16} aria-hidden="true" />
+            )}
             <div>
-              <p>{feedback.info.message}</p>
-              {feedback.info.hint ? <p className="notice__hint">{feedback.info.hint}</p> : null}
+              <p>{shown.info.message}</p>
+              {shown.info.hint ? <p className="notice__hint">{shown.info.hint}</p> : null}
+              {shown.kind === 'companion' && companion.support === 'supported' ? (
+                <button
+                  type="button"
+                  className="button button--small notice__action"
+                  onClick={companion.onConnect}
+                >
+                  Connect companion
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -217,6 +274,7 @@ export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportP
         onOpenChange={setBatchOpen}
         onImport={onImport}
         rules={rules}
+        companion={companion}
         textareaRef={batchRef}
       />
       <div id={helpId} className="url-import__help">
@@ -240,6 +298,10 @@ export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportP
               downloads from other websites (CORS).
             </li>
             <li>
+              With the optional companion connected: pages of recordings on {PAGE_NAMES}, and direct
+              links on servers that do not allow downloads from other websites.
+            </li>
+            <li>
               Not supported: pages of YouTube, TikTok, Instagram, X, Facebook, Reddit, Vimeo,
               Twitch, or SoundCloud; links that need you to sign in; streaming playlists (HLS or
               DASH); and protected (DRM) media.
@@ -251,6 +313,7 @@ export function UrlImport({ onImport, allowPrivateNetwork, compact }: UrlImportP
           </ul>
         </div>
       </details>
+      {companion.panel}
     </div>
   );
 }

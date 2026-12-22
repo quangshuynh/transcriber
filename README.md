@@ -26,6 +26,9 @@ model inside your browser, so your recordings never leave your device.
   per line. Each file is downloaded to your device with progress in real bytes, then transcribed
   like any other file. Downloads can be cancelled, retried, and resumed, and they run while other
   files are being transcribed. See [Importing from links](#importing-from-links).
+- **An optional companion.** A small app for your own computer retrieves recordings that a browser
+  cannot download by itself, such as those on Internet Archive and Wikimedia Commons pages. Nothing
+  else needs it. See [The companion](#the-companion-optional).
 - **Any length.** Recordings are processed piece by piece with a fixed amount of memory, so a
   four-hour lecture works like a five-minute clip. Silence is skipped and timestamps match the
   recording.
@@ -66,15 +69,17 @@ audio. The browser still has to be able to decode the audio, which is checked be
 transcription starts.
 
 **Which links do not.** Pages on YouTube (including Shorts), X/Twitter, Instagram, TikTok,
-Facebook, Reddit, Vimeo, Twitch, and SoundCloud are recognized and explained, but not imported:
-Transcriber does not extract media from web pages. Links that need you to be signed in do not work
-either, because no cookies or saved sign-ins are sent. If you are allowed to download such a
-recording, download it yourself and add it with **Upload files**.
+Facebook, Reddit, Vimeo, Twitch, and SoundCloud are recognized and explained, but not imported.
+Links that need you to be signed in do not work either, because no cookies or saved sign-ins are
+sent. If you are allowed to download such a recording, download it yourself and add it with
+**Upload files**. Pages on Internet Archive and Wikimedia Commons work with
+[the companion](#the-companion-optional).
 
 **The website must allow it.** A browser only lets a page read a file from another website when
 that website allows it (with CORS headers). Many file hosts and storage services do; when one does
 not, the browser blocks the download, and the page cannot tell exactly why, so Transcriber lists
-the likely causes. Nothing is routed through a proxy to get around this.
+the likely causes. Nothing is routed through a proxy to get around this. If you use the companion,
+it can retrieve such a file on your own computer instead.
 
 **What happens to the file.** It is written to this site's private storage in your browser as it
 arrives, so memory use stays the same for any file size; browsers without that storage keep it in
@@ -99,16 +104,63 @@ site is served over HTTPS, so there plain `http://` links work only for this dev
 
 ### Troubleshooting
 
-| Message                                                                         | What to do                                                                                                                                         |
-| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| "Your browser could not retrieve this media."                                   | The host may not allow downloads from other websites, may need a sign-in, or may be down. Download the file yourself and add it with Upload files. |
-| "This link opened a web page, not a video or audio file."                       | Use the link to the file itself, not to the page that plays it.                                                                                    |
-| "This is a YouTube video page, not a direct media file." (or another site)      | Import from that site is not supported. Upload a copy you are allowed to download.                                                                 |
-| "This link has expired or is no longer valid."                                  | Get a new link where you found it, then use **Replace link**.                                                                                      |
-| "This link requires signing in" or "The host denied access"                     | The file is not public. Transcriber does not sign in or send cookies.                                                                              |
-| "…a format Transcriber cannot read."                                            | Convert the file to MP4, WebM, MP3, or WAV.                                                                                                        |
-| "The download was interrupted…" or "stopped when the page closed"               | Select **Resume download** or **Retry import**.                                                                                                    |
-| "There is not enough browser storage…" or "…downloads of up to 1 GB in memory…" | Free up space, or download the file yourself and add it with Upload files.                                                                         |
+| Message                                                                         | What to do                                                                                                                                                               |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| "Your browser could not retrieve this media."                                   | The host may not allow downloads from other websites, may need a sign-in, or may be down. Download the file yourself and add it with Upload files, or use the companion. |
+| "This link opened a web page, not a video or audio file."                       | Use the link to the file itself, not to the page that plays it.                                                                                                          |
+| "This is a YouTube video page, not a direct media file." (or another site)      | Import from that site is not supported. Upload a copy you are allowed to download.                                                                                       |
+| "This link has expired or is no longer valid."                                  | Get a new link where you found it, then use **Replace link**.                                                                                                            |
+| "This link requires signing in" or "The host denied access"                     | The file is not public. Transcriber does not sign in or send cookies.                                                                                                    |
+| "…a format Transcriber cannot read."                                            | Convert the file to MP4, WebM, MP3, or WAV.                                                                                                                              |
+| "The download was interrupted…" or "stopped when the page closed"               | Select **Resume download** or **Retry import**.                                                                                                                          |
+| "There is not enough browser storage…" or "…downloads of up to 1 GB in memory…" | Free up space, or download the file yourself and add it with Upload files.                                                                                               |
+
+Problems with the companion are covered in [its own guide](companion/README.md#troubleshooting).
+
+## The companion (optional)
+
+A web page may only read files from websites that allow it, and it cannot find the recording behind
+a page that plays it. The companion is a small app, part of this repository, that runs on your own
+computer and has neither limit. It retrieves the recording, takes out the sound, and hands that to
+the page, where it joins the queue and is transcribed in your browser like any other file.
+
+You do not need it for files from your computer or for links that already work.
+
+**What it adds**
+
+- Pages of recordings on [Internet Archive](https://archive.org) and
+  [Wikimedia Commons](https://commons.wikimedia.org). The title and the creator become part of the
+  transcript.
+- Direct links to files on websites that do not allow downloads from other sites. The queue then
+  offers **Retry with companion**.
+- Direct links to files in formats that browsers cannot read, such as AVI, Windows Media, or AIFF.
+
+It refuses everything else: YouTube and other video platforms, playlists, live streams, and anything
+that needs a sign-in, a payment, or a way around copy protection. **Only import recordings you are
+allowed to download and transcribe.**
+
+**Getting started**
+
+1. Install [Python](https://www.python.org/downloads/) 3.11 or newer and
+   [FFmpeg](https://ffmpeg.org/download.html), and get a copy of this repository.
+2. In its `companion` folder, double-click `start.cmd` (Windows) or run `./start.sh` (macOS and
+   Linux). The first start installs what it needs into that folder.
+3. On the website, choose **Import from URL** and select **Connect companion**. Your browser asks
+   whether the site may access apps on this device; choose **Allow**.
+4. Type the code from the companion's window. Now paste a link.
+
+The [companion's guide](companion/README.md) has the steps for each system, all options, and how to
+update and remove it.
+
+**Browsers.** Chrome and Firefox work, and Edge should. Safari does not let websites talk to apps on
+the same computer; there, the companion can save the sound to a file that you add with **Upload
+files**. [What has been tested](docs/companion.md#results) is listed in detail.
+
+**Privacy and safety.** The companion listens on your computer only, answers no website but this one,
+and that only after you typed its code. It contacts the website a link leads to and no one else, uses
+none of your cookies or accounts, and deletes its files once the page has them. It retrieves nothing
+on its own and never updates itself. [docs/companion.md](docs/companion.md) covers how it works, its
+protocol, the threats it was built against, and what it does not protect against.
 
 ## Models
 
@@ -154,10 +206,14 @@ makes it faster where available. Tested so far:
 
 Importing from links (version 2.0) was checked with its browser tests, against the production
 build and a local media server. They all pass in Chromium 159 and Firefox 159 (the memory
-measurement runs only in Chromium). In WebKit 27.2 for Windows, links download and are
+measurement runs only in Chromium, and the accessibility checks are left out in Playwright's
+Firefox, which crashes during them). In WebKit 27.2 for Windows, links download and are
 identified, and the tests for failed links, cancelling, and resuming pass; but that build cannot
 save downloads to the private file system, so it keeps them in memory (and the reload test is
 skipped), and it cannot decode AAC or Opus audio, so the tests that transcribe such files fail.
+
+The companion (version 2.1) works in Chrome 159 and Firefox 159; see
+[its results](docs/companion.md#results).
 
 Safari, Edge, and mobile browsers have not been tested yet. Playwright's WebKit for Windows lacks
 codecs that Safari includes, so its results say little about Safari.
@@ -169,6 +225,8 @@ codecs that Safari includes, so its results say little about Safari.
 | ![Light theme with three files waiting](docs/screenshots/start-light.png) | ![Export options with a Markdown preview](docs/screenshots/export-dark.png) |
 
 ![Importing from links: one file imported, one downloading, and an expired link explained](docs/screenshots/url-import-dark.png)
+
+![Importing with the companion: a recording from Wikimedia Commons is transcribed, and one from Internet Archive is being retrieved](docs/screenshots/companion-queue-dark.png)
 
 ![A queue of recordings: one completed, one being transcribed, others waiting](docs/screenshots/queue-light.png)
 
@@ -186,9 +244,13 @@ codecs that Safari includes, so its results say little about Safari.
   about 23 ms late. MP4, M4A, and the other containers are exact.
 - Models are downloaded from the Hugging Face Hub, which must be reachable the first time.
 - Importing from links only works with direct links to files on websites that allow other sites
-  to download them (CORS). Video pages, playlists, and links that need a sign-in are not
+  to download them (CORS). The companion adds files on other websites and pages on Internet Archive
+  and Wikimedia Commons. Other video pages, playlists, and links that need a sign-in are not
   supported. A download can continue after an interruption only if the website supports range
   requests and the file has not changed.
+- The companion has no installer yet: it needs Python and FFmpeg, and is started by hand. It has its
+  [own list of limits](docs/companion.md#what-can-get-in-the-way), for example behind some VPN
+  programs and company networks.
 - In browsers without the origin private file system, imports are kept in memory, limited to 1 GB,
   and lost when the page closes.
 - Browsers may delete stored models and saved transcripts when the device runs low on space.
@@ -211,9 +273,12 @@ npm run build      # production build in dist/
 The browser tests start a local media server (`tests/e2e/support/media-server.mjs`) for the URL
 import tests; nothing is fetched from the internet except the model files on the first run.
 
+The companion is a Python package of its own in [`companion/`](companion), with
+[its own checks](companion/README.md#development).
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) for all checks and guidelines,
-[docs/architecture.md](docs/architecture.md) for how it works, and
-[docs/roadmap.md](docs/roadmap.md) for what may come next.
+[docs/architecture.md](docs/architecture.md) and [docs/companion.md](docs/companion.md) for how it
+works, and [docs/roadmap.md](docs/roadmap.md) for what may come next.
 
 Pushing to `main` deploys the site to GitHub Pages through
 [.github/workflows/deploy.yml](.github/workflows/deploy.yml).

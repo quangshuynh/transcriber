@@ -1,0 +1,3 @@
+# The build backend of pyproject.toml, locked together with the runtime dependencies so that
+# installing the companion itself downloads nothing unpinned.
+flit_core>=4.2,<5

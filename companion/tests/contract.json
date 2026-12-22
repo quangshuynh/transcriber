@@ -1,0 +1,126 @@
+{
+  "health": {
+    "service": "transcriber-companion",
+    "version": "2.1.0",
+    "protocol": { "current": 1, "minimum": 1 }
+  },
+  "pairing": { "pairingId": "an-example-of-an-id", "expiresInSeconds": 300.0 },
+  "session": {
+    "token": "an-example-that-opens-nothing",
+    "expiresAt": 1767225600000
+  },
+  "capabilities": {
+    "version": "2.1.0",
+    "protocol": { "current": 1, "minimum": 1 },
+    "sessionExpiresAt": 1767225600000,
+    "ytDlp": { "available": true, "version": "2026.12.12" },
+    "ffmpeg": { "available": false, "version": null },
+    "sources": [
+      { "id": "internet-archive", "name": "Internet Archive", "kind": "page" },
+      { "id": "wikimedia-commons", "name": "Wikimedia Commons", "kind": "page" },
+      { "id": "media-file", "name": "Direct media link", "kind": "file" }
+    ],
+    "limits": { "maxFileBytes": 4294967296, "maxActive": 2, "retainSeconds": 21600.0 }
+  },
+  "importQueued": {
+    "id": "item_1",
+    "state": "queued",
+    "progress": { "receivedBytes": 0, "totalBytes": null, "preparedSeconds": null },
+    "metadata": null,
+    "audio": null,
+    "error": null
+  },
+  "importRetrieving": {
+    "id": "item_1",
+    "state": "retrieving",
+    "progress": { "receivedBytes": 262144, "totalBytes": 1048576, "preparedSeconds": null },
+    "metadata": {
+      "source": { "id": "internet-archive", "name": "Internet Archive", "kind": "page" },
+      "title": "Day of Infamy speech",
+      "creator": "Franklin D. Roosevelt",
+      "webpageUrl": "https://archive.org/details/FranklinDelanoRooseveltDayOfInfamySpeech",
+      "durationSeconds": 430.5
+    },
+    "audio": null,
+    "error": null
+  },
+  "importReady": {
+    "id": "item_1",
+    "state": "ready",
+    "progress": { "receivedBytes": 1048576, "totalBytes": 1048576, "preparedSeconds": 430.5 },
+    "metadata": {
+      "source": { "id": "media-file", "name": "Direct media link", "kind": "file" },
+      "title": null,
+      "creator": null,
+      "webpageUrl": null,
+      "durationSeconds": null
+    },
+    "audio": {
+      "bytes": 524288,
+      "contentType": "audio/mp4",
+      "extension": "m4a",
+      "container": "mp4",
+      "codec": "aac",
+      "durationSeconds": 430.5,
+      "preparation": "extracted"
+    },
+    "error": null
+  },
+  "importFailed": {
+    "id": "item_1",
+    "state": "failed",
+    "progress": { "receivedBytes": 262144, "totalBytes": 1048576, "preparedSeconds": null },
+    "metadata": null,
+    "audio": null,
+    "error": {
+      "code": "interrupted",
+      "message": "The download stopped early.",
+      "retryable": true,
+      "retryAfterSeconds": null,
+      "attemptsLeft": null
+    }
+  },
+  "refusal": {
+    "error": {
+      "code": "rate-limited",
+      "message": "Too many requests. Wait a moment, then try again.",
+      "retryable": true,
+      "retryAfterSeconds": 12.0,
+      "attemptsLeft": null
+    }
+  },
+  "errorCodes": [
+    "access-denied",
+    "audio-not-ready",
+    "ffmpeg-required",
+    "file-too-large",
+    "host-refused",
+    "insecure-link",
+    "internal",
+    "interrupted",
+    "invalid-link",
+    "invalid-request",
+    "live-stream",
+    "no-audio",
+    "not-found",
+    "not-media",
+    "not-paired",
+    "origin-refused",
+    "pairing-code-wrong",
+    "pairing-expired",
+    "preparation-failed",
+    "private-address",
+    "protected",
+    "rate-limited",
+    "request-refused",
+    "request-too-large",
+    "retrieval-failed",
+    "several-recordings",
+    "sign-in-required",
+    "storage-full",
+    "too-many-imports",
+    "unavailable",
+    "unreachable",
+    "unsupported-source"
+  ]
+}
