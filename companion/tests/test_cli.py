@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from media import FIXTURES, MediaServer, media_server
-from transcriber_companion import cli
+from transcriber_companion import cli, fetching
 from transcriber_companion.workspace import Workspace
 
 SPEECH = (FIXTURES / "speech.mp3").read_bytes()
@@ -50,6 +50,19 @@ def test_fetch_saves_the_audio_and_cleans_up(
     output = capsys.readouterr().out
     assert "Checking the link..." in output
     assert "talk.mp3 (88.6 KB)" in output
+
+
+def test_fetch_says_at_once_what_it_does(
+    tmp_path: Path,
+    media: MediaServer,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Usually longer than the import takes: it is over before anyone looks how far it is.
+    monkeypatch.setattr(fetching, "POLL_SECONDS", 3)
+    link = media.url("/media/speech.mp3")
+    assert fetch(tmp_path, media, link, "--output", str(tmp_path / "talk")) == 0
+    assert capsys.readouterr().out.startswith("Checking the link...\n")
 
 
 def test_fetch_never_replaces_a_file(tmp_path: Path, media: MediaServer) -> None:

@@ -29,7 +29,8 @@ class OutputError(Exception):
 
 
 def _describe(status: ImportStatus) -> str | None:
-    if status.state is ImportState.CHECKING:
+    # There is only this one import, so it never waits for a turn.
+    if status.state in {ImportState.QUEUED, ImportState.CHECKING}:
         return "Checking the link..."
     if status.state is ImportState.RETRIEVING:
         total = status.progress.total_bytes
