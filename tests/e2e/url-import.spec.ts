@@ -264,7 +264,9 @@ test('imports a batch of links in order, keeping the line that cannot be importe
     3,
   );
 
-  await expect(page.getByRole('status').filter({ hasText: 'Added 3 links' })).toHaveText(
+  // As shown in the form; the same words also go to the page's region for screen readers.
+  const form = page.getByRole('region', { name: 'Add media' });
+  await expect(form.getByRole('status').filter({ hasText: 'Added 3 links' })).toHaveText(
     'Added 3 links to the queue. 1 link could not be imported and is still in the box.',
   );
   await expect(box).toHaveValue('javascript:alert(1)');
