@@ -104,10 +104,8 @@ export function App() {
   const connectCompanion = useCallback(() => {
     setAddMode('url');
     void companion.connect();
-    // Once the tab is shown.
-    setTimeout(() => {
-      document.querySelector('[data-companion]')?.scrollIntoView({ block: 'nearest' });
-    }, 0);
+    // Once the tab is shown. Focusing the panel's button also scrolls it into view.
+    setTimeout(() => document.querySelector<HTMLElement>('[data-companion] button')?.focus(), 0);
   }, []);
 
   const items = useAppStore((state) => state.items);
@@ -382,6 +380,21 @@ export function App() {
           mainLandmark,
         );
       },
+      onUseCompanion: (id) => {
+        const item = find(id);
+        void importManager.importWithCompanion(id).then((outcome) => {
+          if (outcome === 'waiting') {
+            connectCompanion();
+          } else if (outcome === 'started') {
+            if (item) announce(`Importing ${sanitizeDisplayName(item.name)} with the companion.`);
+            focusAfterRender(
+              () => rowControl(id, '[data-cancel-import]'),
+              () => rowControl(id, '[data-remove]'),
+              mainLandmark,
+            );
+          }
+        });
+      },
       onReplaceLink: async (id, descriptor) => {
         const replaced = await importManager.replaceUrl(id, descriptor);
         if (replaced) {
@@ -402,7 +415,7 @@ export function App() {
         announce(count === 1 ? 'Importing 1 link again.' : `Importing ${count} links again.`);
       },
     };
-  }, [resumeItem]);
+  }, [resumeItem, connectCompanion]);
 
   const loadModel = useCallback(
     (id: ModelId) => {
@@ -555,6 +568,13 @@ export function App() {
           items={items}
           queue={queue}
           selectedItemId={shownItem?.id ?? null}
+          companion={
+            support !== 'supported'
+              ? 'unsupported'
+              : isConnected(companionState)
+                ? 'connected'
+                : 'disconnected'
+          }
           actions={queueActions}
         />
 

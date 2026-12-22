@@ -11,6 +11,7 @@ import {
   Pause,
   PenLine,
   Play,
+  Plug,
   RotateCcw,
   Square,
   StepForward,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { announce } from '../lib/announcer';
+import { needsConnection } from '../lib/companion/errors';
 import { exportTranscript } from '../lib/export';
 import { addFilesButton, focusAfterRender, focusLost, mainLandmark } from '../lib/focus';
 import { formatBytes } from '../lib/format/bytes';
@@ -29,8 +31,8 @@ import { formatDuration, formatTimestamp } from '../lib/format/time';
 import { pageRules } from '../lib/import/page-rules';
 import { MEMORY_IMPORT_LIMIT } from '../lib/import/storage';
 import {
-  IMPORT_STATUS_LABELS,
   canResumeDownload,
+  importStatusLabel,
   type ImportStatus,
   type MediaSourceDescriptor,
   type RemoteSource,
@@ -56,6 +58,7 @@ import {
 import {
   awaitingMedia,
   canRetryImport,
+  canUseCompanion,
   isImporting,
   isItemReady,
   itemProblems,
@@ -86,6 +89,8 @@ export interface QueueActions {
   onCancelImport: (id: string) => void;
   /** Downloads a link's media again, continuing a download that stopped part-way. */
   onRetryImport: (id: string) => void;
+  /** Imports a link through the companion, which is connected first if necessary. */
+  onUseCompanion: (id: string) => void;
   /** Gives an item a new link and imports from it; resolves false when it cannot be used. */
   onReplaceLink: (id: string, descriptor: MediaSourceDescriptor) => Promise<boolean>;
   /** Stops every download from a link. */
@@ -94,10 +99,14 @@ export interface QueueActions {
   onRetryImports: () => void;
 }
 
+/** Whether links can be imported through the companion; `unsupported` in this browser. */
+export type QueueCompanion = 'unsupported' | 'disconnected' | 'connected';
+
 interface QueuePanelProps {
   items: QueueItem[];
   queue: QueueState;
   selectedItemId: string | null;
+  companion: QueueCompanion;
   actions: QueueActions;
 }
 
@@ -145,7 +154,7 @@ function rowState(item: QueueItem, checking: boolean, unreadable: boolean): RowS
     // Media released after its transcript was finished: the job's own state is what matters.
     if (importStatus !== 'ready') {
       return {
-        label: IMPORT_STATUS_LABELS[importStatus],
+        label: importStatusLabel(source),
         icon: IMPORT_ICONS[importStatus],
         key: `import-${importStatus}`,
         spinning: importStatus === 'connecting' || importStatus === 'validating',
@@ -166,14 +175,47 @@ function rowState(item: QueueItem, checking: boolean, unreadable: boolean): RowS
   };
 }
 
-/** How much of a download has arrived, for the row's progress line. */
-function downloadText(source: RemoteSource): string | null {
-  const { status, receivedBytes, totalBytes } = source.import;
-  if (status === 'connecting') return `Connecting to ${source.host}…`;
-  if (status !== 'downloading') return null;
-  return totalBytes !== null && totalBytes > 0
-    ? `${formatBytes(receivedBytes)} of ${formatBytes(totalBytes)}`
-    : `${formatBytes(receivedBytes)} downloaded`;
+/** How far an import is, in words, and as a share (0 to 1) where the whole is known. */
+interface ImportStep {
+  text: string;
+  value: number | null;
+}
+
+function bytesStep(received: number, total: number | null, verb: string): ImportStep {
+  return total !== null && total > 0
+    ? { text: `${formatBytes(received)} of ${formatBytes(total)}`, value: received / total }
+    : { text: `${formatBytes(received)} ${verb}`, value: null };
+}
+
+/** What a running import is doing right now, for the row's progress line. */
+function importStep({ provider, host, import: state }: RemoteSource): ImportStep | null {
+  const { status, companion } = state;
+  if (status === 'connecting') {
+    const target = provider === 'companion' ? 'the companion' : host;
+    return { text: `Connecting to ${target}…`, value: null };
+  }
+  if (status === 'downloading') {
+    return bytesStep(state.receivedBytes, state.totalBytes, 'downloaded');
+  }
+  if (status !== 'retrieving' || !companion) return null;
+  switch (companion.stage) {
+    case 'waiting':
+      return { text: 'Waiting for the companion to start…', value: null };
+    case 'checking':
+      return { text: `The companion is looking at ${host}…`, value: null };
+    case 'retrieving':
+      return bytesStep(companion.receivedBytes, companion.totalBytes, 'retrieved');
+    case 'preparing': {
+      const { preparedSeconds: done, durationSeconds: whole } = companion;
+      if (done === null) return { text: 'The companion is preparing the audio…', value: null };
+      return whole !== null && whole > 0
+        ? {
+            text: `${formatTimestamp(Math.min(done, whole))} of ${formatTimestamp(whole)} prepared`,
+            value: Math.min(1, done / whole),
+          }
+        : { text: `${formatTimestamp(done)} prepared`, value: null };
+    }
+  }
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -201,7 +243,7 @@ function useNow(ticking: boolean): number {
  * The list of files to transcribe: a summary of the whole queue with its controls, then one row
  * per file with its progress and the actions that apply to it.
  */
-export function QueuePanel({ items, queue, selectedItemId, actions }: QueuePanelProps) {
+export function QueuePanel({ items, queue, selectedItemId, companion, actions }: QueuePanelProps) {
   const listRef = useRef<HTMLUListElement>(null);
   const settings = useAppStore((state) => state.settings);
 
@@ -324,6 +366,7 @@ export function QueuePanel({ items, queue, selectedItemId, actions }: QueuePanel
             item={item}
             selected={item.id === selectedItemId}
             settings={settings}
+            companion={companion}
             actions={actions}
             onRemove={removeAndKeepFocus}
           />
@@ -532,7 +575,7 @@ function ImportProgress({
             : null
         }
         label="Downloads from links"
-        valueText={bytes ?? 'Starting'}
+        valueText={bytes ?? (imports.active > 0 ? 'In progress' : 'Starting')}
       />
       {buttons}
     </div>
@@ -590,6 +633,7 @@ interface QueueRowProps {
   item: QueueItem;
   selected: boolean;
   settings: Settings;
+  companion: QueueCompanion;
   actions: QueueActions;
   onRemove: (id: string) => void;
 }
@@ -603,6 +647,7 @@ const QueueRow = memo(function QueueRow({
   item,
   selected,
   settings,
+  companion,
   actions,
   onRemove,
 }: QueueRowProps) {
@@ -646,7 +691,7 @@ const QueueRow = memo(function QueueRow({
     source?.import.storage === 'memory' &&
     status !== 'completed' &&
     (importing || source.import.status === 'ready');
-  const download = source && importing ? downloadText(source) : null;
+  const step = source && importing ? importStep(source) : null;
   // A link's size is known once the server announces it (a local file's always is).
   const sizeBytes =
     !source || item.file
@@ -745,20 +790,10 @@ const QueueRow = memo(function QueueRow({
             </>
           ) : null}
         </dl>
-        {source && download ? (
+        {step ? (
           <div className="queue-row__progress">
-            <ProgressBar
-              value={
-                source.import.status === 'downloading' &&
-                source.import.totalBytes !== null &&
-                source.import.totalBytes > 0
-                  ? source.import.receivedBytes / source.import.totalBytes
-                  : null
-              }
-              label={`Download of ${name}`}
-              valueText={download}
-            />
-            <p className="queue-row__timing tabular">{download}</p>
+            <ProgressBar value={step.value} label={`Download of ${name}`} valueText={step.text} />
+            <p className="queue-row__timing tabular">{step.text}</p>
           </div>
         ) : null}
         {showProgress && totalSec !== null ? (
@@ -843,6 +878,7 @@ const QueueRow = memo(function QueueRow({
           needsFile={needsFile}
           available={available}
           settings={settings}
+          companion={companion}
           actions={actions}
         />
         {source && needsImport(item) ? (
@@ -877,6 +913,7 @@ function QueueRowActions({
   needsFile,
   available,
   settings,
+  companion,
   actions,
 }: {
   name: string;
@@ -885,6 +922,7 @@ function QueueRowActions({
   needsFile: boolean;
   available: ReturnType<typeof jobActions>;
   settings: Settings;
+  companion: QueueCompanion;
   actions: QueueActions;
 }) {
   const buttons = [];
@@ -932,7 +970,26 @@ function QueueRowActions({
       </button>,
     );
   } else if (source && needsImport(item)) {
-    if (canRetryImport(item)) {
+    if (
+      canRetryImport(item) &&
+      companion === 'disconnected' &&
+      needsConnection(source.import.error)
+    ) {
+      // Trying again would fail the same way. Once connected, the import continues on its own.
+      buttons.push(
+        <button
+          key="connect-companion"
+          type="button"
+          className="button button--small"
+          data-retry-import
+          aria-label={`Connect companion to import ${name}`}
+          onClick={() => actions.onUseCompanion(item.id)}
+        >
+          <Plug size={14} aria-hidden="true" />
+          Connect companion
+        </button>,
+      );
+    } else if (canRetryImport(item)) {
       // Part of the media is kept when the download can continue where it stopped.
       const resume = canResumeDownload(source.import);
       buttons.push(
@@ -946,6 +1003,20 @@ function QueueRowActions({
         >
           <RotateCcw size={14} aria-hidden="true" />
           {resume ? 'Resume download' : 'Retry import'}
+        </button>,
+      );
+    }
+    if (companion !== 'unsupported' && canUseCompanion(item)) {
+      buttons.push(
+        <button
+          key="use-companion"
+          type="button"
+          className="button button--small"
+          aria-label={`Retry with companion: ${name}`}
+          onClick={() => actions.onUseCompanion(item.id)}
+        >
+          <Plug size={14} aria-hidden="true" />
+          Retry with companion
         </button>,
       );
     }

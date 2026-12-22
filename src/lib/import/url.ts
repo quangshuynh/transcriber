@@ -1,3 +1,4 @@
+import { companionPage } from '../companion/pages';
 import { classifyUrl } from './classify';
 import { describeImportError } from './errors';
 import { providerFor } from './providers';
@@ -258,6 +259,8 @@ export function checkMediaUrl(input: string, rules: UrlRules): UrlCheck {
   }
   if (url.username || url.password) return fail('credentials-in-url');
   if (!url.hostname) return fail('invalid-url');
+  // Old links to the pages the companion knows are often http, which those websites redirect.
+  if (url.protocol === 'http:' && companionPage(url)) url.protocol = 'https:';
   if (!rules.allowPrivateNetwork && isPrivateHost(url.hostname)) return fail('private-network');
   if (
     rules.pageProtocol === 'https:' &&

@@ -279,8 +279,7 @@ export function createRemoteSource(
   };
 }
 
-/** The status as the interface names it. */
-export const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = {
+const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = {
   queued: 'Waiting to import',
   connecting: 'Connecting',
   retrieving: 'Retrieving',
@@ -291,3 +290,21 @@ export const IMPORT_STATUS_LABELS: Record<ImportStatus, string> = {
   cancelled: 'Cancelled',
   interrupted: 'Interrupted',
 };
+
+const COMPANION_STAGE_LABELS: Record<CompanionProgress['stage'], string> = {
+  waiting: 'Waiting for companion',
+  checking: 'Retrieving details',
+  retrieving: 'Retrieving audio',
+  preparing: 'Preparing audio',
+};
+
+/** What an import is doing, as the interface names it. */
+export function importStatusLabel(source: Pick<RemoteSource, 'provider' | 'import'>): string {
+  const { status, companion } = source.import;
+  if (source.provider === 'companion') {
+    if (status === 'connecting') return 'Connecting to companion';
+    if (status === 'retrieving' && companion) return COMPANION_STAGE_LABELS[companion.stage];
+    if (status === 'downloading') return 'Transferring audio';
+  }
+  return IMPORT_STATUS_LABELS[status];
+}

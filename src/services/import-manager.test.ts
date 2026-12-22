@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeCompanion } from '../../tests/helpers/fake-companion';
 import { chunked, fakeServer, mediaReply, type Step } from '../../tests/helpers/fake-fetch';
 import { fixturePath } from '../../tests/helpers/fixtures';
 import { createLocks } from '../../tests/helpers/locks';
 import { createFakeStorage, type FakeStorage } from '../../tests/helpers/opfs';
 import type { EngineWindowResult } from '../engine/whisper-engine';
 import type { ReadResult } from '../lib/audio/extraction';
+import { DEFAULT_COMPANION_PORT } from '../lib/companion/protocol';
 import type { Capabilities } from '../lib/gpu/capabilities';
 import { createImportHandlers } from '../lib/import/download-handlers';
 import type {
@@ -207,23 +209,29 @@ function setup(...replies: Step[]) {
 function setupWith(storageOptions: { quota?: number; syncHandles?: boolean }, ...replies: Step[]) {
   storage = createFakeStorage(storageOptions);
   server = fakeServer(...replies);
+  const companion = fakeCompanion({ paired: true, elsewhere: server.fetch });
   const controller = new TranscriptionController();
   disconnects.push(controller.connect());
   const manager = new ImportManager({
     queue: controller,
+    companion: {
+      access: () => ({ port: DEFAULT_COMPANION_PORT, token: companion.token }),
+      noticeLoss: () => undefined,
+    },
     createBackend: () =>
       createLocalImportBackend(
         createImportHandlers({
           getDirectory: async () => storage.root,
           estimate: storage.estimate,
-          fetch: server.fetch,
+          fetch: companion.fetch,
           progressIntervalMs: 0,
+          companionPollMs: 1,
         }),
       ),
   });
   disconnects.push(manager.connect());
   inspectAttachedFiles();
-  return { controller, manager };
+  return { controller, manager, companion };
 }
 
 function find(id: string): QueueItem {
@@ -401,6 +409,43 @@ describe('URL imports in the transcription queue', () => {
     expect(importStatus(added[0]!.id)).toBe('cancelled');
     manager.cancelAll();
     await waitFor(() => added.every((entry) => importStatus(entry.id) === 'cancelled'));
+  });
+
+  it('transcribes local files, direct links, and recordings from the companion in turn', async () => {
+    const page = 'https://archive.org/details/town-hall';
+    const missing = 'https://archive.org/details/not-there';
+    const { manager, controller, companion } = setup(mediaReply(MP4));
+    companion.publish(page, {
+      states: ['checking', 'retrieving'],
+      metadata: { title: 'Town hall' },
+      audio: MP4,
+      audioInfo: { extension: 'mp4', contentType: 'audio/mp4' },
+    });
+    companion.publish(missing, { states: ['checking'], error: { code: 'unavailable' } });
+    useAppStore.setState({ items: [localItem('a')] });
+    controller.startQueue();
+    const added = manager.importUrls(
+      [link(missing), link(page), link('https://media.example.com/talk.mp4')],
+      true,
+    ).added;
+    const [broken, fromPage, direct] = added.map((item) => item.id) as [string, string, string];
+    await waitFor(() => queueStatus() === 'idle');
+
+    expect([jobStatus('a'), jobStatus(fromPage), jobStatus(direct)]).toEqual([
+      'completed',
+      'completed',
+      'completed',
+    ]);
+    expect(jobStatus(broken)).toBe('failed');
+    expect(extractions.map((entry) => entry.itemName).sort()).toEqual([
+      'Town hall.mp4',
+      'a.mp4',
+      'talk.mp4',
+    ]);
+    // Loaded once for all three.
+    expect(engine.needsLoad).toHaveBeenCalled();
+    expect(find(fromPage).job.segments.length).toBeGreaterThan(0);
+    expect(companion.imports.size).toBe(0);
   });
 
   it('fails only the link that cannot be imported, and the queue carries on', async () => {

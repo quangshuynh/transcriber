@@ -3,15 +3,16 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { strFromU8, unzipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { companionRequired } from '../lib/companion/errors';
 import { describeImportError } from '../lib/import/errors';
-import { createRemoteSource, type ImportState } from '../lib/import/types';
+import { createRemoteSource, type CompanionProgress, type ImportState } from '../lib/import/types';
 import { checkMediaUrl } from '../lib/import/url';
 import type { MediaInfo } from '../lib/media/types';
 import { createJobState, type JobState, type JobStatus } from '../state/job';
 import { INITIAL_QUEUE_STATE, type QueueState } from '../state/queue';
 import type { QueueItem } from '../state/types';
 import type * as Bytes from '../lib/format/bytes';
-import { QueuePanel, type QueueActions } from './QueuePanel';
+import { QueuePanel, type QueueActions, type QueueCompanion } from './QueuePanel';
 
 /** Every row shows its file's size once per render: counting the calls counts row renders. */
 const sizes = vi.hoisted(() => ({ formatted: 0 }));
@@ -84,6 +85,11 @@ function file(
 
 const segment = (text: string, start = 1) => ({ id: `s${start}`, start, end: start + 2, text });
 
+const failure = (code: 'network' | 'not-found'): Partial<ImportState> => ({
+  status: 'failed',
+  error: describeImportError(code),
+});
+
 /** The real URL class: the tests below replace the global one to capture downloads. */
 const RealURL = URL;
 
@@ -131,18 +137,25 @@ function actions(): QueueActions {
     onSelectTrack: vi.fn(),
     onCancelImport: vi.fn(),
     onRetryImport: vi.fn(),
+    onUseCompanion: vi.fn(),
     onReplaceLink: vi.fn(async () => true),
     onCancelImports: vi.fn(),
     onRetryImports: vi.fn(),
   };
 }
 
-function panel(items: QueueItem[], queue: Partial<QueueState> = {}, handlers = actions()) {
+function panel(
+  items: QueueItem[],
+  queue: Partial<QueueState> = {},
+  handlers = actions(),
+  companion: QueueCompanion = 'unsupported',
+) {
   render(
     <QueuePanel
       items={items}
       queue={{ ...INITIAL_QUEUE_STATE, ...queue }}
       selectedItemId={null}
+      companion={companion}
       actions={handlers}
     />,
   );
@@ -285,6 +298,7 @@ describe('rendering', () => {
         items={next}
         queue={{ ...INITIAL_QUEUE_STATE, status: 'running' }}
         selectedItemId="a.mp4"
+        companion="unsupported"
         actions={handlers}
       />
     );
@@ -536,6 +550,103 @@ describe('rows for media from links', () => {
     expect(screen.queryByRole('button', { name: 'Retry a.mp4' })).toBeNull();
   });
 
+  it.each<[Partial<CompanionProgress>, string, string, string | null]>([
+    [{ stage: 'waiting' }, 'Waiting for companion', 'Waiting for the companion to start', null],
+    [{ stage: 'checking' }, 'Retrieving details', 'looking at archive.org', null],
+    [
+      { stage: 'retrieving', receivedBytes: 3_000_000, totalBytes: 12_000_000 },
+      'Retrieving audio',
+      '3 MB of 12 MB',
+      '25',
+    ],
+    [{ stage: 'retrieving', receivedBytes: 3_000_000 }, 'Retrieving audio', '3 MB retrieved', null],
+    [
+      { stage: 'preparing', preparedSeconds: 90, durationSeconds: 360 },
+      'Preparing audio',
+      '00:01:30 of 00:06:00 prepared',
+      '25',
+    ],
+    [{ stage: 'preparing', preparedSeconds: 90 }, 'Preparing audio', '00:01:30 prepared', null],
+    [{ stage: 'preparing' }, 'Preparing audio', 'preparing the audio', null],
+  ])('says what the companion is doing: %j', (progress, label, text, percent) => {
+    const companion: CompanionProgress = {
+      stage: 'waiting',
+      receivedBytes: 0,
+      totalBytes: null,
+      preparedSeconds: null,
+      durationSeconds: null,
+      ...progress,
+    };
+    panel([link('https://archive.org/details/hall', { status: 'retrieving', companion })]);
+    const hall = row('hall');
+    expect(within(hall).getByTestId('queue-status')).toHaveTextContent(label);
+    const bar = within(hall).getByRole('progressbar', { name: 'Download of hall' });
+    expect(bar).toHaveAttribute('aria-valuetext', expect.stringContaining(text));
+    if (percent) expect(bar).toHaveAttribute('aria-valuenow', percent);
+    else expect(bar).not.toHaveAttribute('aria-valuenow');
+    expect(within(hall).getByRole('button', { name: 'Cancel import of hall' })).toBeEnabled();
+  });
+
+  it('names the companion while the audio is transferred from it', () => {
+    panel([
+      link('https://archive.org/details/one', { status: 'connecting' }),
+      link('https://archive.org/details/two', {
+        status: 'downloading',
+        receivedBytes: 6_000_000,
+        totalBytes: 12_000_000,
+      }),
+    ]);
+    expect(row('one')).toHaveTextContent('Connecting to the companion…');
+    expect(row('two')).toHaveTextContent('Transferring audio');
+    expect(row('two')).toHaveTextContent('6 MB of 12 MB');
+  });
+
+  it('offers to connect the companion instead of failing the same way again', async () => {
+    const failed = link(
+      'https://archive.org/details/hall',
+      { status: 'failed', error: companionRequired('Internet Archive') },
+      'failed',
+    );
+    const handlers = panel([failed], {}, actions(), 'disconnected');
+    expect(within(row('hall')).queryByRole('button', { name: /^Retry import/ })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Connect companion to import hall' }));
+    expect(handlers.onUseCompanion).toHaveBeenCalledExactlyOnceWith(failed.id);
+  });
+
+  it('retries as usual once the companion is connected', () => {
+    const error = companionRequired('Internet Archive');
+    panel(
+      [link('https://archive.org/details/hall', { status: 'failed', error }, 'failed')],
+      {},
+      actions(),
+      'connected',
+    );
+    expect(screen.getByRole('button', { name: 'Retry import of hall' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /Connect companion/ })).toBeNull();
+  });
+
+  it.each<[QueueCompanion, boolean]>([
+    ['connected', true],
+    ['disconnected', true],
+    ['unsupported', false],
+  ])('offers the companion for links the browser cannot download: %s', async (state, offered) => {
+    const items = [
+      link('https://example.com/blocked.mp4', failure('network'), 'failed'),
+      link('https://example.com/missing.mp4', failure('not-found'), 'failed'),
+    ];
+    const handlers = panel(items, {}, actions(), state);
+    const button = screen.queryByRole('button', { name: 'Retry with companion: blocked.mp4' });
+    expect(screen.queryByRole('button', { name: 'Retry with companion: missing.mp4' })).toBeNull();
+    // Trying again without it stays possible.
+    expect(screen.getByRole('button', { name: 'Retry import of blocked.mp4' })).toBeEnabled();
+    if (offered) {
+      await userEvent.click(button!);
+      expect(handlers.onUseCompanion).toHaveBeenCalledExactlyOnceWith('blocked.mp4');
+    } else {
+      expect(button).toBeNull();
+    }
+  });
+
   it('imports from a replacement link once it has been checked', async () => {
     vi.unstubAllGlobals();
     const error = describeImportError('expired', { status: 403 });
@@ -597,6 +708,7 @@ describe('rows for media from links', () => {
         items={[downloading]}
         queue={INITIAL_QUEUE_STATE}
         selectedItemId={null}
+        companion="unsupported"
         actions={actions()}
       />,
     );
@@ -616,6 +728,7 @@ describe('rows for media from links', () => {
         ]}
         queue={INITIAL_QUEUE_STATE}
         selectedItemId={null}
+        companion="unsupported"
         actions={actions()}
       />,
     );

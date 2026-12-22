@@ -42,9 +42,8 @@ export interface CompanionHooks extends RetrievalHooks {
 }
 
 const POLL_INTERVAL_MS = 500;
-/** Unanswered polls in a row before the companion counts as gone, one second apart. */
+/** Unanswered polls in a row before the companion counts as gone, each after a longer pause. */
 const MAX_UNANSWERED = 4;
-const UNANSWERED_PAUSE_MS = 1000;
 const CLEANUP_TIMEOUT_MS = 3000;
 
 const STAGES: Partial<Record<CompanionImport['state'], CompanionProgress['stage']>> = {
@@ -140,6 +139,7 @@ export async function retrieveThroughCompanion(
   const forget = () =>
     client.deleteImport(itemId, { timeoutMs: CLEANUP_TIMEOUT_MS }).catch(() => undefined);
 
+  const interval = hooks.pollIntervalMs ?? POLL_INTERVAL_MS;
   const finishedImport = async (): Promise<{ found: CompanionImport; audio: CompanionAudio }> => {
     let found = await client.requestImport(itemId, request.url, { signal });
     let unanswered = 0;
@@ -157,7 +157,7 @@ export async function retrieveThroughCompanion(
         durationSeconds: found.metadata?.durationSeconds ?? null,
         title: shown(found.metadata?.title),
       });
-      await pause(hooks.pollIntervalMs ?? POLL_INTERVAL_MS, signal);
+      await pause(interval, signal);
       try {
         found = await client.importStatus(itemId, { signal });
         unanswered = 0;
@@ -167,7 +167,7 @@ export async function retrieveThroughCompanion(
           await pause((failure.retryAfterSeconds ?? 1) * 1000, signal);
         } else if (failure?.code === 'no-answer' && ++unanswered < MAX_UNANSWERED) {
           // The computer may be waking up or very busy.
-          await pause(UNANSWERED_PAUSE_MS, signal);
+          await pause(2 * interval, signal);
         } else {
           throw error;
         }

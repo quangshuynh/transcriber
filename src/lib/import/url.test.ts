@@ -54,6 +54,27 @@ describe('checkMediaUrl: normalization', () => {
     expect(ok(checkMediaUrl(link, PUBLIC)).url).toBe(link);
   });
 
+  it.each([
+    ['https://archive.org/details/town-hall', 'internet-archive', 'Internet Archive'],
+    [
+      'https://commons.wikimedia.org/wiki/File:Speech.ogg',
+      'wikimedia-commons',
+      'Wikimedia Commons',
+    ],
+  ])('leaves pages that the companion knows to it: %s', (page, source, sourceName) => {
+    const descriptor = ok(checkMediaUrl(page, PUBLIC));
+    expect(descriptor.provider).toBe('companion');
+    expect(descriptor.classification).toEqual({ kind: 'companion-page', source, sourceName });
+    // Old links to these websites are often http, which they redirect to https.
+    expect(ok(checkMediaUrl(page.replace('https:', 'http:'), PUBLIC)).url).toBe(page);
+  });
+
+  it('downloads files of those websites directly', () => {
+    const file = 'https://archive.org/download/town-hall/evening.mp3';
+    expect(ok(checkMediaUrl(file, PUBLIC)).provider).toBe('direct');
+    expect(code(checkMediaUrl(file.replace('https:', 'http:'), PUBLIC))).toBe('insecure-url');
+  });
+
   it('keeps encoded file names and international domains working', () => {
     const descriptor = ok(checkMediaUrl('https://exämple.com/My%20Talk%20(final).m4a', PUBLIC));
     expect(descriptor.url).toBe('https://xn--exmple-cua.com/My%20Talk%20(final).m4a');

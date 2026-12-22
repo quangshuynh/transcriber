@@ -94,6 +94,35 @@ describe('UrlImport', () => {
     expect(input).not.toHaveAttribute('aria-invalid');
   });
 
+  it('keeps a link that needs the companion until that is connected', async () => {
+    const { onImport, onConnect, user, input, connect } = setup();
+    await user.type(input, 'https://archive.org/details/town-hall{Enter}');
+    expect(onImport).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Recordings on Internet Archive pages are imported through the companion, which is not connected.',
+    );
+    expect(input).not.toHaveAttribute('aria-invalid');
+    expect(input).toHaveValue('https://archive.org/details/town-hall');
+    await user.click(screen.getByRole('button', { name: 'Connect companion' }));
+    expect(onConnect).toHaveBeenCalledTimes(1);
+
+    connect();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.type(input, '{Enter}');
+    expect(onImport.mock.calls[0]?.[0][0]).toMatchObject({
+      provider: 'companion',
+      host: 'archive.org',
+      classification: { sourceName: 'Internet Archive' },
+    });
+  });
+
+  it('says so where the companion cannot be used', async () => {
+    const { user, input } = setup({ companion: { support: 'mobile' } });
+    await user.type(input, 'https://commons.wikimedia.org/wiki/File:Speech.ogg{Enter}');
+    expect(screen.getByRole('alert')).toHaveTextContent('app for computers with Windows, macOS');
+    expect(screen.queryByRole('button', { name: 'Connect companion' })).not.toBeInTheDocument();
+  });
+
   it('refuses unsafe links before anything is requested', async () => {
     const { onImport, user, input } = setup();
     for (const link of [

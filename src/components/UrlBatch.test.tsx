@@ -51,6 +51,26 @@ function fill(box: HTMLElement, lines: string[]) {
 }
 
 describe('importing several links', () => {
+  it('holds back links that need the companion until that is connected', async () => {
+    const { onImport, user, connect } = setup();
+    const box = await openBatch(user);
+    fill(box, ['https://archive.org/details/town-hall', 'https://cdn.example.com/part-1.mp4']);
+    expect(screen.getByText(/1 link ready to import, 1 cannot be imported/)).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Links that cannot be imported' })).toHaveTextContent(
+      'imported through the companion, which is not connected',
+    );
+    await user.click(screen.getByRole('button', { name: 'Import and transcribe 1 link' }));
+    expect(box).toHaveValue('https://archive.org/details/town-hall');
+
+    connect();
+    await user.click(screen.getByRole('button', { name: 'Import and transcribe 1 link' }));
+    expect(onImport.mock.calls.map(([links]) => links.map((link) => link.provider))).toEqual([
+      ['direct'],
+      ['companion'],
+    ]);
+    expect(box).toHaveValue('');
+  });
+
   it('imports the links that can be imported, in order, and keeps the rest', async () => {
     const { onImport, user } = setup();
     const box = await openBatch(user);

@@ -49,10 +49,14 @@ export function filenameFromDisposition(header: string | null): string | null {
   return value.trim() || null;
 }
 
-/** The last segment of a link's path, decoded (e.g. "My%20Talk.mp4" gives "My Talk.mp4"). */
+/**
+ * The last segment of a link's path, decoded (e.g. "My%20Talk.mp4" gives "My Talk.mp4"). Pages
+ * about a file on Wikimedia Commons are called "File:Speech.ogg", which names the file.
+ */
 export function filenameFromUrl(link: string): string | null {
   try {
-    const segment = new URL(link).pathname.split('/').filter(Boolean).pop();
+    const last = new URL(link).pathname.split('/').filter(Boolean).pop();
+    const segment = last?.replace(/^File:(?=.)/, '');
     if (!segment) return null;
     try {
       return decodeURIComponent(segment);
