@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import ipaddress
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -163,7 +163,7 @@ class RateLimiter:
     """Token buckets, one per purpose, so that no kind of request can crowd out another."""
 
     def __init__(
-        self, limits: dict[str, tuple[int, float]], clock: Callable[[], float] = time.monotonic
+        self, limits: Mapping[str, tuple[int, float]], clock: Callable[[], float] = time.monotonic
     ) -> None:
         """``limits`` maps a purpose to its burst size and the seconds a full refill takes."""
         self._limits = limits

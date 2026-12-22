@@ -61,6 +61,16 @@ class Running:
         self.clients.append(client)
         return client
 
+    def paired(self, origin: str = WEBSITE_ORIGIN) -> httpx.Client:
+        """Pairs like a person would: starts on the website, reads the code, and types it."""
+        client = self.browser(origin)
+        pairing_id = client.post("/v1/pairing", json={}).raise_for_status().json()["pairingId"]
+        shown_for, code = self.notifier.codes[-1]
+        assert shown_for == origin
+        answer = client.post("/v1/pairing/confirm", json={"pairingId": pairing_id, "code": code})
+        client.headers["authorization"] = f"Bearer {answer.raise_for_status().json()['token']}"
+        return client
+
     def stop(self) -> None:
         for client in self.clients:
             client.close()

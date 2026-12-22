@@ -61,7 +61,10 @@ async def serve(
         port: int = listener.getsockname()[1]
         config.workspace.mkdir(parents=True, exist_ok=True)
         companion = Companion(
-            config=config, yt_dlp=yt_dlp_version(), ffmpeg=find_ffmpeg(config.ffmpeg)
+            config=config,
+            yt_dlp=yt_dlp_version(),
+            ffmpeg=find_ffmpeg(config.ffmpeg),
+            notifier=notifier,
         )
         server = uvicorn.Server(
             uvicorn.Config(

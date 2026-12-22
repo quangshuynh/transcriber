@@ -71,6 +71,10 @@ class Readiness(Message):
     ffmpeg: bool
 
 
+class PairingRequest(Message):
+    """Empty, but sent as JSON: browsers then ask permission before sending it at all."""
+
+
 class PairingStarted(Message):
     """The companion now shows a code, which only a person at this computer can read."""
 
