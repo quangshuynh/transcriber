@@ -76,6 +76,8 @@ export class CompanionService {
   private readonly tabStorage: StorageLike | null;
   private readonly browserStorage: StorageLike | null;
   private session: StoredSession | null;
+  /** A session from before this page was loaded, which has not been tried since. */
+  private untried: boolean;
   /** The step in progress. Starting another one, or cancelling, ends it. */
   private step: AbortController | null = null;
 
@@ -86,6 +88,7 @@ export class CompanionService {
     this.tabStorage = options.tabStorage ?? null;
     this.browserStorage = options.browserStorage ?? null;
     this.session = readStoredSession(this.tabStorage);
+    this.untried = this.session !== null;
     attempt(() => useCompanion.setState({ seen: Boolean(this.browserStorage?.getItem(SEEN_KEY)) }));
   }
 
@@ -98,7 +101,9 @@ export class CompanionService {
 
   /**
    * Looks for the companion without bothering anyone: only where the user already allowed it,
-   * and only changing what is shown when there is something new.
+   * and only changing what is shown when there is something new. In a tab that was connected
+   * before it was reloaded, that is tried once even if the browser may ask again: Firefox does
+   * not say that access was allowed unless the user had it remember that.
    */
   async detect(): Promise<void> {
     const before = this.status();
@@ -110,8 +115,13 @@ export class CompanionService {
     try {
       if (phase !== 'connected') {
         const permission = await this.permission();
+        if (step.signal.aborted) return;
+        if (permission === 'prompt' && this.untried && this.access()) {
+          await this.resume(step);
+          return;
+        }
         const known = permission === 'unknown' && this.access() !== null;
-        if ((permission !== 'granted' && !known) || step.signal.aborted) return;
+        if (permission !== 'granted' && !known) return;
       }
       if (this.access()) {
         await this.open(step);
@@ -294,11 +304,12 @@ export class CompanionService {
   }
 
   /** Uses the session: checks that the companion still knows it, and what it can do. */
-  private async open(step: AbortController): Promise<void> {
+  private async open(step: AbortController, call = this.call(step)): Promise<void> {
     const access = this.access();
     if (!access) return;
-    const { version, ffmpeg } = await this.backend().capabilities(access, this.call(step));
+    const { version, ffmpeg } = await this.backend().capabilities(access, call);
     if (step.signal.aborted) return;
+    this.untried = false;
     attempt(() => this.browserStorage?.setItem(SEEN_KEY, '1'));
     useCompanion.setState({ seen: true });
     const status = this.status();
@@ -312,10 +323,22 @@ export class CompanionService {
     );
   }
 
-  /** Like `open`, for a session from before; false when it has ended meanwhile. */
-  private async reopen(step: AbortController): Promise<boolean> {
+  /** Continues the session of before a reload, where the browser may ask the user first. */
+  private async resume(step: AbortController): Promise<void> {
+    this.untried = false;
+    this.show({ phase: 'checking', asking: true });
     try {
-      await this.open(step);
+      const call = { signal: step.signal, timeoutMs: ASKING_TIMEOUT_MS };
+      if (!(await this.reopen(step, call))) this.end(step, { phase: 'idle' });
+    } catch (error) {
+      await this.explain(step, this.failure(error));
+    }
+  }
+
+  /** Like `open`, for a session from before; false when it has ended meanwhile. */
+  private async reopen(step: AbortController, call = this.call(step)): Promise<boolean> {
+    try {
+      await this.open(step, call);
       return true;
     } catch (error) {
       if (this.failure(error).code !== 'not-paired') throw error;

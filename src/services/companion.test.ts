@@ -338,6 +338,57 @@ describe('CompanionService', () => {
       expect(status().phase).toBe('connected');
     });
 
+    describe('where the browser does not say that access was allowed before', () => {
+      /** A page that was connected, reloaded in a browser that may ask again. */
+      const reloaded = async () => {
+        const world = setup({ permission: 'prompt' });
+        await pair(world.service);
+        useCompanion.setState({ status: { phase: 'idle' } });
+        return { ...world, service: world.load() };
+      };
+
+      it('continues the session, and says why the browser may ask', async () => {
+        const { service, fake } = await reloaded();
+        fake.hold();
+        const looking = service.detect();
+        await vi.waitFor(() => expect(status()).toEqual({ phase: 'checking', asking: true }));
+        fake.release();
+        await looking;
+        expect(status().phase).toBe('connected');
+        expect(fake.routes().filter((route) => route.includes('pairing'))).toHaveLength(2);
+      });
+
+      it('tries that once, so that a refusal is not followed by another question', async () => {
+        const { service, fake } = await reloaded();
+        fake.stop();
+        await service.detect();
+        expect(status()).toEqual({ phase: 'blocked', reason: 'unanswered' });
+        const { length } = fake.requests;
+        await service.detect();
+        expect(fake.requests).toHaveLength(length);
+      });
+
+      it('goes back to the offer when the companion has forgotten the session', async () => {
+        const { service, fake } = await reloaded();
+        fake.start();
+        await service.detect();
+        expect(status()).toEqual({ phase: 'idle' });
+        expect(service.access()).toBeNull();
+      });
+
+      it('leaves it at that when the user cancels', async () => {
+        const { service, fake } = await reloaded();
+        fake.hold();
+        const looking = service.detect();
+        await vi.waitFor(() => expect(status().phase).toBe('checking'));
+        service.cancel();
+        fake.release();
+        await looking;
+        await service.detect();
+        expect(status()).toEqual({ phase: 'idle' });
+      });
+    });
+
     it('leaves the pairing alone when the user comes back with the code', async () => {
       const { service, fake } = setup();
       await service.connect();
