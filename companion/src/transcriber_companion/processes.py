@@ -23,6 +23,9 @@ log = get_logger("processes")
 MEMORY_BYTES = 2 * 1024**3
 """Far more than any of them needs. Stops a file made to exhaust the computer's memory."""
 
+MEMORY_CHECK_SECONDS = 0.1
+"""How often macOS is asked what a process uses. The other systems keep to the limit themselves."""
+
 _KEPT_VARIABLES = (
     "PATH",
     "TMPDIR",
@@ -104,17 +107,19 @@ if sys.platform == "win32":
     class ProcessTree:
         """A job object: Windows ends every process in it at once, also if the companion crashes."""
 
-        def __init__(self, pid: int, memory: int) -> None:
+        def __init__(self, process: asyncio.subprocess.Process, memory: int) -> None:
             limits = _ExtendedLimits()
             limits.BasicLimitInformation.LimitFlags = _LIMIT_KILL_ON_JOB_CLOSE | _LIMIT_JOB_MEMORY
             limits.JobMemoryLimit = memory
             self._job = _kernel32.CreateJobObjectW(None, None)
-            process = _kernel32.OpenProcess(_PROCESS_TERMINATE | _PROCESS_SET_QUOTA, False, pid)
+            handle = _kernel32.OpenProcess(
+                _PROCESS_TERMINATE | _PROCESS_SET_QUOTA, False, process.pid
+            )
             confined = _kernel32.SetInformationJobObject(
                 self._job, _EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
-            ) and _kernel32.AssignProcessToJobObject(self._job, process)
-            if process:
-                _kernel32.CloseHandle(process)
+            ) and _kernel32.AssignProcessToJobObject(self._job, handle)
+            if handle:
+                _kernel32.CloseHandle(handle)
             if not confined:
                 # It has already ended, or runs somewhere that forbids this. It can still be
                 # stopped by itself; only the shared end and the memory limit are lost.
@@ -131,20 +136,60 @@ else:
     class ProcessTree:
         """A session of its own, whose processes can be signaled together."""
 
-        def __init__(self, pid: int, memory: int) -> None:
-            self._pid = pid
+        def __init__(self, process: asyncio.subprocess.Process, memory: int) -> None:
+            self._process = process
+            self._watch: asyncio.Task[None] | None = None
             if sys.platform == "linux":
                 import resource
 
                 with contextlib.suppress(OSError):
-                    resource.prlimit(pid, resource.RLIMIT_AS, (memory, memory))
+                    resource.prlimit(process.pid, resource.RLIMIT_AS, (memory, memory))
+            elif sys.platform == "darwin":
+                self._watch = asyncio.create_task(_keep_within(memory, process, self))
 
         def kill(self) -> None:
             with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(self._pid, signal.SIGKILL)
+                os.killpg(self._process.pid, signal.SIGKILL)
 
         def close(self) -> None:
-            pass
+            if self._watch is not None:
+                self._watch.cancel()
+
+
+if sys.platform == "darwin":
+    import ctypes
+
+    _libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    _libsystem.proc_pid_rusage.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
+
+    class _Usage(ctypes.Structure):
+        """``rusage_info_v0`` in macOS's ``sys/resource.h``."""
+
+        _fields_ = (
+            ("uuid", ctypes.c_uint8 * 16),
+            ("times_and_counts", ctypes.c_uint64 * 5),
+            ("wired_size", ctypes.c_uint64),
+            ("resident_size", ctypes.c_uint64),
+            ("phys_footprint", ctypes.c_uint64),
+            ("start_and_exit", ctypes.c_uint64 * 2),
+        )
+
+    async def _keep_within(
+        memory: int, process: asyncio.subprocess.Process, tree: ProcessTree
+    ) -> None:
+        """Ends a process that uses too much memory, by what Activity Monitor shows for it.
+
+        macOS has no limit to set from outside, and refuses one below what a process has reserved,
+        which is always a lot.
+        """
+        usage = _Usage()
+        while process.returncode is None:
+            _libsystem.proc_pid_rusage(process.pid, 0, ctypes.byref(usage))
+            if usage.phys_footprint > memory:
+                log.warning("A process used too much memory")
+                tree.kill()
+                return
+            await asyncio.sleep(MEMORY_CHECK_SECONDS)
 
 
 async def _end(process: asyncio.subprocess.Process, tree: ProcessTree) -> None:
@@ -182,7 +227,7 @@ async def confined_process(
         creationflags=creation_flags(),
         start_new_session=sys.platform != "win32",
     )
-    tree = ProcessTree(process.pid, MEMORY_BYTES)
+    tree = ProcessTree(process, MEMORY_BYTES)
     try:
         if process.stdin is not None and stdin is not None:
             with contextlib.suppress(ConnectionError):  # It has already ended: its output says why.
