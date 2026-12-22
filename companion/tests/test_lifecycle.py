@@ -27,7 +27,9 @@ def launch(tmp_path: Path, *options: str) -> "subprocess.Popen[str]":
         "0",
         "--allow-elevated",
     ]
-    flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+    flags = 0
+    if sys.platform == "win32":  # So that the interrupt below reaches the companion alone.
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP
     return subprocess.Popen(
         [*command, "--workspace", str(tmp_path / "workspace"), *options],
         stdout=subprocess.PIPE,
