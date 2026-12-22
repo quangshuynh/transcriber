@@ -308,12 +308,13 @@ class Imports:
         await asyncio.to_thread(self._workspace.remove, job.folder)
 
     async def sweep(self) -> None:
-        """Deletes imports nobody asked about for a while, and folders nothing refers to."""
-        now = time.monotonic()
-        for job in list(self._imports.values()):
-            if job.task is None and now - job.used > self._config.retain_seconds:
-                log.info("Removing an import nobody fetched")
-                self._imports.pop((job.origin, job.id), None)
+        """Ends imports nobody asked about for a while, and deletes folders nothing refers to."""
+        long_ago = time.monotonic() - self._config.retain_seconds
+        forgotten = [job for job in self._imports.values() if job.used < long_ago]
+        for job in forgotten:
+            log.info("Removing an import nobody asks about")
+            del self._imports[job.origin, job.id]
+        await asyncio.gather(*(self._dispose(job) for job in forgotten))
         # Listed here and not in the thread, where a folder created meanwhile would look lost.
         for folder in self._workspace.orphans(job.folder for job in self._imports.values()):
             await asyncio.to_thread(self._workspace.remove, folder)

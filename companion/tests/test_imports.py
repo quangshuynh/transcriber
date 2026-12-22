@@ -259,6 +259,24 @@ def test_leftovers_of_a_crash_are_cleaned_up(configured: Callable[..., Config]) 
         assert folders(config) == []
 
 
+def test_imports_nobody_waits_for_any_more_are_stopped(
+    configured: Callable[..., Config], media: MediaServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(imports, "SWEEP_SECONDS", 0.05)
+    config = configured(retain_seconds=1, max_active=1)
+    with running(config) as companion:
+        website = companion.paired()
+        ask(website, "abandoned", media.url("/slow/speech.wav?repeat=8&abandoned=1"))
+        wait_for(website, "abandoned", "retrieving")
+        for _ in range(100):
+            if not folders(config):
+                break
+            time.sleep(0.05)
+        assert folders(config) == []
+        ask(website, "next", media.url("/media/speech.mp3"))
+        assert wait_for(website, "next")["state"] == "ready"
+
+
 def test_imports_nobody_fetches_expire(
     configured: Callable[..., Config], media: MediaServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
