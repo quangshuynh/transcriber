@@ -396,12 +396,16 @@ other websites, the media it retrieves, and even its own website may misbehave.
 
 ## What has been tested
 
-| System                 | How                                                                                                                               | Result                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Windows 11             | Installed with `start.cmd`. All companion tests, the real websites, and complete imports in the browser (Python 3.14, FFmpeg 8.1) | Works                                                                              |
-| Debian 13 (container)  | Installed with `start.sh`. All companion tests (Python 3.12, FFmpeg 7.1)                                                          | Works                                                                              |
-| Fedora 45 (container)  | Installed with `start.sh`. All companion tests (Python 3.15, FFmpeg 9.0)                                                          | Works                                                                              |
-| Ubuntu, Windows, macOS | Every change, in CI: the start script and all companion tests; on Ubuntu also complete imports in the browser                     | [Latest runs](https://github.com/quangshuynh/transcriber/actions/workflows/ci.yml) |
+| System                    | How                                                                                                                               | Result |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| Windows 11                | Installed with `start.cmd`. All companion tests, the real websites, and complete imports in the browser (Python 3.14, FFmpeg 8.1) | Works  |
+| Debian 13 (container)     | Installed with `start.sh`. All companion tests (Python 3.12, FFmpeg 7.1)                                                          | Works  |
+| Fedora 45 (container)     | Installed with `start.sh`. All companion tests (Python 3.15, FFmpeg 9.0)                                                          | Works  |
+| macOS 26 on Apple silicon | CI: installed with `start.sh`, all companion tests (Python 3.15, FFmpeg 9.1). Not tried by hand or with a browser                 | Works  |
+| Ubuntu 26.04              | CI: installed with `start.sh`, all companion tests (Python 3.11 and 3.15, FFmpeg 8.0), and complete imports in the browser        | Works  |
+| Windows Server 2025       | CI: installed with `start.cmd` (Python 3.15), all companion tests (Python 3.13, FFmpeg 9.1)                                       | Works  |
+
+CI repeats its part for [every change](https://github.com/quangshuynh/transcriber/actions/workflows/ci.yml).
 
 Whether a real page still works depends on its website. `pytest -m live` tries the supported ones: a
 recording each from Wikimedia Commons and the Internet Archive, and pages that have none. It last
