@@ -162,6 +162,9 @@ const message =
     return Object.fromEntries(entries.map(([name, read]) => [name, read(value[name])])) as T;
   };
 
+/** Shown before anyone has connected, so it must not be a place for someone else's words. */
+const readVersion = matching(/^[\w.+-]{1,40}$/);
+
 const readRange = message<ProtocolRange>({ current: amount, minimum: amount });
 
 const readTool = message<CompanionTool>({ available: flag, version: orNull(text) });
@@ -174,7 +177,7 @@ const readSource = message<CompanionSource>({
 
 export const readHealth = message<CompanionHealth>({
   service: oneOf('transcriber-companion'),
-  version: text,
+  version: readVersion,
   protocol: readRange,
 });
 
@@ -190,7 +193,7 @@ export const readSession = message<CompanionSession>({
 });
 
 export const readCapabilities = message<CompanionCapabilities>({
-  version: text,
+  version: readVersion,
   protocol: readRange,
   sessionExpiresAt: amount,
   ytDlp: readTool,

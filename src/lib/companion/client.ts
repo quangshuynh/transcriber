@@ -86,6 +86,28 @@ export interface CompanionClient {
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 
+/** Far more than the companion ever has to say. */
+const MAX_ANSWER_BYTES = 1024 * 1024;
+
+/** Reads the JSON of an answer, unless whatever sent it goes on and on. */
+async function readJson(response: Response): Promise<unknown> {
+  const reader = response.body?.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytes = 0;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > MAX_ANSWER_BYTES) {
+      await reader.cancel();
+      throw new UnexpectedAnswerError();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return JSON.parse(text + decoder.decode());
+}
+
 /**
  * Talks to the companion over the loopback interface, which never leaves this computer. It has to
  * run in a worker: the page's own security policy only lets the page itself contact a few hosts,
@@ -124,7 +146,7 @@ export function createCompanionClient(options: CompanionClientOptions): Companio
         headers: { ...authorization, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
-      const answer: unknown = response.status === 204 ? null : await response.json();
+      const answer = response.status === 204 ? null : await readJson(response);
       if (!response.ok) throw new CompanionError(readRefusal(answer));
       return read(answer);
     } catch (error) {

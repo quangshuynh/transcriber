@@ -40,10 +40,22 @@ describe('companion protocol', () => {
     ['another service', { ...contract.health, service: 'printer' }],
     ['no protocol', { service: 'transcriber-companion', version: '2.1.0' }],
     ['a protocol of the wrong type', { ...contract.health, protocol: '1' }],
-    ['an endless version', { ...contract.health, version: 'x'.repeat(5000) }],
   ])('refuses %s in place of health', (_name, value) => {
     expect(() => readHealth(value)).toThrow(UnexpectedAnswerError);
   });
+
+  it.each(['', 'x'.repeat(41), 'is out of date, call 555-0100', '2.1.0\n'])(
+    'refuses the version %j, which would be shown before anyone has connected',
+    (version) => {
+      for (const [read, example] of [
+        [readHealth, contract.health],
+        [readCapabilities, contract.capabilities],
+      ] as const) {
+        expect(() => read({ ...example, version })).toThrow(UnexpectedAnswerError);
+        expect(read({ ...example, version: '2.2.0-rc.1+win' }).version).toBe('2.2.0-rc.1+win');
+      }
+    },
+  );
 
   it.each(['', 'short', 'line\nbreak-line-break', 'spaces are not allowed', 'x'.repeat(300)])(
     'refuses the token %j, which could not go into a header',

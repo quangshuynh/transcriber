@@ -96,6 +96,15 @@ describe('companion client', () => {
     }
   });
 
+  it('does not read an answer that goes on and on', async () => {
+    const onCancel = vi.fn();
+    const chunks = Array.from({ length: 100 }, () => new Uint8Array(64 * 1024).fill(0x20));
+    const server = fakeServer({ chunks, hang: true, onCancel });
+    const client = createCompanionClient({ port, fetch: server.fetch });
+    expect((await failureOf(client.health())).code).toBe('unexpected-answer');
+    expect(onCancel).toHaveBeenCalledOnce();
+  });
+
   it('gives up after a while, or as soon as it is told to', async () => {
     const companion = fakeCompanion();
     companion.hold();
