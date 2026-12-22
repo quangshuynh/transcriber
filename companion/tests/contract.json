@@ -4,9 +4,9 @@
     "version": "2.1.0",
     "protocol": { "current": 1, "minimum": 1 }
   },
-  "pairing": { "pairingId": "b7kPz3x_Qm-81vYtR0aWcA", "expiresInSeconds": 300.0 },
+  "pairing": { "pairingId": "an-example-of-an-id", "expiresInSeconds": 300.0 },
   "session": {
-    "token": "2n0Q8hX5b_4TtUu3rWm9-KcVeJpYzL7sGdFaHiNoBxE",
+    "token": "an-example-that-opens-nothing",
     "expiresAt": 1767225600000
   },
   "capabilities": {
