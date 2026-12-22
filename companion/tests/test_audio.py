@@ -258,16 +258,16 @@ def test_progress_is_measured(ffmpeg: FFmpeg, lecture: ImportFolder) -> None:
 
 
 @pytest.mark.security
-def test_a_small_file_cannot_turn_into_days_of_silence(
+def test_a_small_file_cannot_turn_into_endless_silence(
     ffmpeg: FFmpeg, folder: ImportFolder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Two seconds of sound, the second one more than a day after the first."""
-    late = "asetpts=PTS+gte(T\\,1)*100000/TB"
+    """Two seconds of sound, the second one ten minutes after the first."""
+    late = "asetpts=PTS+gte(T\\,1)*600/TB"
     gap = folder.path / "gap.mkv"
     make(ffmpeg, gap, "-f", "lavfi", "-i", "sine=d=2", "-af", late, "-c", "ac3")
     folder.rename(gap, folder.path / SOURCE)
     assert (folder.path / SOURCE).stat().st_size < 100_000
-    monkeypatch.setattr(audio, "MAX_SECONDS", 600)
+    monkeypatch.setattr(audio, "MAX_SECONDS", 60)
     assert refusal(ffmpeg, folder) is ErrorCode.FILE_TOO_LARGE
 
 
