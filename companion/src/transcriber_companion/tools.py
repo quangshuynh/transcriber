@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -48,16 +50,32 @@ def _version_of(program: str) -> str | None:
     return match.group(1).decode("ascii", "replace")[:40] if match else None
 
 
+def _program(name: str) -> str | None:
+    """Finds a program by its path, or by its name on the PATH, and returns the full path.
+
+    Unlike ``shutil.which``, this does not look in the current folder, which comes first on Windows:
+    it may be full of downloads, and none of them may run just because of its name.
+    """
+    if name != Path(name).name:
+        return shutil.which(str(Path(name).absolute()))
+    if sys.platform == "win32" and not name.lower().endswith(".exe"):
+        name += ".exe"
+    for folder in map(Path, os.get_exec_path()):
+        if folder.is_absolute() and (found := shutil.which(str(folder / name))):
+            return found
+    return None
+
+
 def find_ffmpeg(configured: str | None = None) -> FFmpeg | None:
     """Locates FFmpeg, either where the user pointed or on the PATH. Never downloads it.
 
     ffprobe comes with ffmpeg and is looked for beside it first, so the two always match.
     """
-    ffmpeg = shutil.which(configured or "ffmpeg")
+    ffmpeg = _program(configured or "ffmpeg")
     if ffmpeg is None:
         return None
     beside = Path(ffmpeg).with_name("ffprobe" + Path(ffmpeg).suffix)
-    ffprobe = str(beside) if beside.is_file() else shutil.which("ffprobe")
+    ffprobe = str(beside) if beside.is_file() else _program("ffprobe")
     if ffprobe is None:
         return None
     version = _version_of(ffmpeg)

@@ -28,13 +28,19 @@ def version_of_this_copy() -> str:
     return digest.hexdigest()
 
 
+def run_module(python: Path, name: str) -> list[str]:
+    # Without -P, Python would prefer modules from the folder this was started in. That may be full
+    # of downloads, and none of them may run just because of its name.
+    return [str(python), "-P", "-m", name]
+
+
 def install(python: Path) -> None:
     print(f"Installing the companion into {ENVIRONMENT}")
     print("This downloads about 10 MB from pypi.org, once per version.", flush=True)
     if not INSTALLED.is_file() or not python.exists():
         venv.create(ENVIRONMENT, with_pip=True)
     # Without its cache, pip leaves nothing behind outside this folder.
-    pip = [str(python), "-m", "pip", "--disable-pip-version-check", "--no-cache-dir", "install"]
+    pip = [*run_module(python, "pip"), "--disable-pip-version-check", "--no-cache-dir", "install"]
     pip.append("--quiet")
     locked = ["--require-hashes", "--only-binary", ":all:", "-r", str(HERE / "requirements.lock")]
     subprocess.run([*pip, *locked], check=True)
@@ -61,7 +67,7 @@ def main() -> int:
             return 1
         INSTALLED.write_text(current, encoding="utf-8")
 
-    command = [str(python), "-m", "transcriber_companion", *sys.argv[1:]]
+    command = [*run_module(python, "transcriber_companion"), *sys.argv[1:]]
     if os.name != "nt":
         os.execv(command[0], command)
     process = subprocess.Popen(command)

@@ -104,14 +104,22 @@ jobs:
             macOS) brew install ffmpeg ;;
             Windows) choco install ffmpeg --yes --no-progress ;;
           esac
-      # The way people start it: this installs the locked packages, then shows what it found.
+      # The way people start it: this installs the locked packages, then shows what it found. It
+      # must not run what happens to lie in the folder it is started from.
       - name: Start script
         if: runner.os != 'Windows'
-        run: ./start.sh check
+        working-directory: ${{ runner.temp }}
+        run: |
+          for name in pip uvicorn yt_dlp; do echo 'raise SystemExit("planted")' > $name.py; done
+          "$GITHUB_WORKSPACE/companion/start.sh" check
       - name: Start script
         if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
         shell: pwsh
-        run: .\start.cmd check
+        run: |
+          foreach ($name in 'pip', 'uvicorn', 'yt_dlp') { 'raise SystemExit("planted")' > "$name.py" }
+          foreach ($name in 'py', 'python') { '@exit 1' > "$name.bat" }
+          & "$env:GITHUB_WORKSPACE\companion\start.cmd" check
       - name: Install the development packages
         run: |
           python -m pip install --require-hashes --only-binary :all: -r requirements-dev.lock
