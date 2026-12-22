@@ -15,6 +15,7 @@ from .console import Notifier
 from .logs import get_logger
 from .service import Companion
 from .tools import find_ffmpeg, yt_dlp_version
+from .workspace import Workspace, WorkspaceError
 
 log = get_logger("server")
 
@@ -57,11 +58,17 @@ async def serve(
 ) -> None:
     """Runs until asked to stop, by Ctrl+C or through the server handed to ``on_server``."""
     listener = bind_loopback(config.port)
+    workspace = Workspace(
+        config.workspace,
+        max_bytes=config.max_storage_bytes,
+        min_free_bytes=config.min_free_bytes,
+    )
     try:
         port: int = listener.getsockname()[1]
-        config.workspace.mkdir(parents=True, exist_ok=True)
+        workspace.open()
         companion = Companion(
             config=config,
+            workspace=workspace,
             yt_dlp=yt_dlp_version(),
             ffmpeg=find_ffmpeg(config.ffmpeg),
             notifier=notifier,
@@ -85,9 +92,16 @@ async def serve(
         )
         if on_server is not None:
             on_server(server)
+        await companion.imports.open()
         notifier.started(config, port, companion.yt_dlp, companion.ffmpeg)
         log.info("Started on port %d", port)
-        await server.serve(sockets=[listener])
+        try:
+            await server.serve(sockets=[listener])
+        finally:
+            await companion.imports.close()
+    except WorkspaceError as error:
+        raise StartError(str(error)) from error
     finally:
+        workspace.close()
         listener.close()
         log.info("Stopped")

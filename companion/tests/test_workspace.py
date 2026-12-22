@@ -78,7 +78,8 @@ def test_cleaning_up_leaves_everything_it_does_not_recognize(workspace: Workspac
     stranger = workspace.root / "imports" / "holiday photos"
     stranger.mkdir()
     (workspace.root / "notes.txt").write_text("mine")
-    assert workspace.remove_all_except([kept]) == 1
+    assert workspace.orphans([kept]) == [orphan]
+    assert workspace.remove(orphan)
     assert kept.path.is_dir()
     assert not orphan.path.exists()
     assert stranger.is_dir()
@@ -127,7 +128,7 @@ def test_links_are_not_followed_when_deleting(workspace: Workspace, tmp_path: Pa
     assert (elsewhere / "file.txt").read_text() == "keep me"
 
     link(workspace.root / "imports" / ("b" * 32), elsewhere)
-    assert workspace.remove_all_except([]) == 0
+    assert workspace.orphans([]) == []
     assert (elsewhere / "file.txt").read_text() == "keep me"
 
 
@@ -198,12 +199,12 @@ def test_disk_space_is_kept_free(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def test_manifests_survive_and_damage_is_noticed(workspace: Workspace) -> None:
     folder = workspace.create()
     assert folder.read_manifest() is None
-    folder.write_manifest({"state": "ready", "bytes": 5})
-    assert folder.read_manifest() == {"state": "ready", "bytes": 5}
+    folder.write_manifest('{"title": "Größe"}')
+    folder.write_manifest('{"title": "Straße"}')
+    assert folder.read_manifest() == '{"title": "Straße"}'
     assert folder.files() == []
-    for damaged in ("", "{", "[1]", '"text"'):
-        (folder.path / "import.json").write_text(damaged)
-        assert folder.read_manifest() is None
+    (folder.path / "import.json").write_bytes(b"\xff\xfe broken")
+    assert folder.read_manifest() is None
 
 
 def test_folders_expire_after_the_last_change(workspace: Workspace) -> None:

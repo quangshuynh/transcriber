@@ -8,7 +8,6 @@ created itself, which it recognizes by a marker file, and it never follows links
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import re
 import secrets
@@ -66,18 +65,23 @@ class ImportFolder:
     def discard(self, file: Path) -> None:
         self.owned(file).unlink()
 
-    def write_manifest(self, manifest: dict[str, object]) -> None:
+    def empty(self) -> None:
+        """Frees the space, keeping only the record of what was here."""
+        for file in self.files():
+            with contextlib.suppress(OSError):
+                file.unlink()
+
+    def write_manifest(self, manifest: str) -> None:
         """Records what this folder holds, replacing the old record in one step."""
         draft = self.path / f"{_MANIFEST}.new"
-        draft.write_text(json.dumps(manifest), encoding="utf-8")
+        draft.write_text(manifest, encoding="utf-8")
         draft.replace(self.path / _MANIFEST)
 
-    def read_manifest(self) -> dict[str, object] | None:
+    def read_manifest(self) -> str | None:
         try:
-            manifest = json.loads((self.path / _MANIFEST).read_text(encoding="utf-8"))
+            return (self.path / _MANIFEST).read_text(encoding="utf-8")
         except (OSError, ValueError):
             return None
-        return manifest if isinstance(manifest, dict) else None
 
     def expired(self, retain_seconds: float) -> bool:
         """Whether nothing has changed in here for longer than imports are kept."""
@@ -173,34 +177,27 @@ class Workspace:
     def folders(self) -> Iterator[ImportFolder]:
         """The companion's own import folders. Anything else in there is left alone."""
         for entry in self._imports.iterdir():
-            if self._is_import_folder(entry):
+            if self._is_ours(entry) and entry.is_dir():
                 yield ImportFolder(entry)
 
-    def _is_import_folder(self, path: Path) -> bool:
+    def _is_ours(self, path: Path) -> bool:
         return (
             path.parent == self._imports
             and _FOLDER_NAME.fullmatch(path.name) is not None
             and not is_link(path)
-            and path.is_dir()
         )
 
     def remove(self, folder: ImportFolder) -> bool:
         """Deletes one import's files. Returns False when the system still holds one open."""
-        if not folder.path.exists():
-            return True
-        if self._lock_file is None or not self._is_import_folder(folder.path):
+        if self._lock_file is None or not self._is_ours(folder.path):
             raise ValueError("Not an import folder of this workspace.")
         shutil.rmtree(folder.path, ignore_errors=True)
         return not folder.path.exists()
 
-    def remove_all_except(self, kept: Iterable[ImportFolder]) -> int:
-        """Deletes import folders nothing refers to, such as those left by a crash."""
+    def orphans(self, kept: Iterable[ImportFolder]) -> list[ImportFolder]:
+        """Import folders nothing refers to, such as those left by a crash."""
         keep = {folder.path for folder in kept}
-        orphans = [folder for folder in self.folders() if folder.path not in keep]
-        removed = sum(self.remove(folder) for folder in orphans)
-        if removed:
-            log.info("Removed %d leftover folders", removed)
-        return removed
+        return [folder for folder in self.folders() if folder.path not in keep]
 
     def used_bytes(self) -> int:
         return folder_size(self._imports)

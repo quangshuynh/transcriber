@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import TypeVar
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import FileResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp
 
@@ -17,6 +17,9 @@ from .errors import CompanionError, ErrorCode
 from .logs import get_logger
 from .pairing import Session
 from .protocol import (
+    ImportId,
+    ImportList,
+    ImportRequest,
     Message,
     PairingConfirmation,
     PairingRequest,
@@ -28,6 +31,7 @@ from .service import Companion
 
 log = get_logger("app")
 M = TypeVar("M", bound=Message)
+_IMPORT_ID: TypeAdapter[str] = TypeAdapter(ImportId)
 
 
 def answer(message: Message, status: int = 200) -> Response:
@@ -102,9 +106,44 @@ def create_app(companion: Companion, port: int) -> ASGIApp:
         return answer(companion.capabilities(session_of(request)))
 
     async def end_session(request: Request) -> Response:
-        companion.desk.revoke(session_of(request))
+        session = session_of(request)
+        if not companion.desk.revoke(session):
+            # That was the website's last session, so nobody is left who could use its imports.
+            await companion.imports.remove_all(session.origin)
         log.info("Disconnected")
         return Response(status_code=204)
+
+    def import_of(request: Request) -> tuple[str, str]:
+        """The website asking, and the import it asks about."""
+        session = session_of(request)
+        try:
+            return session.origin, _IMPORT_ID.validate_python(request.path_params["id"])
+        except ValidationError:
+            raise CompanionError(ErrorCode.INVALID_REQUEST) from None
+
+    async def list_imports(request: Request) -> Response:
+        origin = session_of(request).origin
+        return answer(ImportList(imports=tuple(companion.imports.of(origin))))
+
+    async def put_import(request: Request) -> Response:
+        origin, import_id = import_of(request)
+        companion.limiter.check("import")
+        wanted = await read(request, ImportRequest)
+        status, created = companion.imports.request(origin, import_id, wanted.url)
+        return answer(status, 201 if created else 200)
+
+    async def get_import(request: Request) -> Response:
+        return answer(companion.imports.get(*import_of(request)))
+
+    async def delete_import(request: Request) -> Response:
+        await companion.imports.remove(*import_of(request))
+        return Response(status_code=204)
+
+    async def get_audio(request: Request) -> Response:
+        file, audio = companion.imports.audio(*import_of(request))
+        if "," in request.headers.get("range", ""):
+            raise CompanionError(ErrorCode.INVALID_REQUEST)  # One part at a time is enough.
+        return FileResponse(file, media_type=audio.content_type)
 
     async def ready(_request: Request) -> Response:
         companion.limiter.check("public")
@@ -119,6 +158,11 @@ def create_app(companion: Companion, port: int) -> ASGIApp:
             Route("/v1/pairing/confirm", confirm_pairing, methods=["POST"]),
             Route("/v1/capabilities", capabilities, methods=["GET"]),
             Route("/v1/session", end_session, methods=["DELETE"]),
+            Route("/v1/imports", list_imports, methods=["GET"]),
+            Route("/v1/imports/{id}", put_import, methods=["PUT"]),
+            Route("/v1/imports/{id}", get_import, methods=["GET"]),
+            Route("/v1/imports/{id}", delete_import, methods=["DELETE"]),
+            Route("/v1/imports/{id}/audio", get_audio, methods=["GET"]),
         ],
         exception_handlers=dict.fromkeys((CompanionError, HTTPException, Exception), _failed),
     )
