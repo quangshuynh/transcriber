@@ -42,4 +42,12 @@ def test_a_chosen_ffmpeg_is_found_from_every_folder(monkeypatch: pytest.MonkeyPa
         pytest.skip("needs FFmpeg")
     ffmpeg = Path(installed.ffmpeg)
     monkeypatch.chdir(ffmpeg.parent)
-    assert find_ffmpeg(f".{os.sep}{ffmpeg.name}") == installed
+    chosen = find_ffmpeg(f".{os.sep}{ffmpeg.name}")
+    assert chosen is not None
+    for program, expected in (
+        (chosen.ffmpeg, installed.ffmpeg),
+        (chosen.ffprobe, installed.ffprobe),
+    ):
+        assert Path(program).is_absolute()
+        # Not necessarily by the same path: on Fedora, /usr/sbin is another name for /usr/bin.
+        assert Path(program).samefile(expected)
