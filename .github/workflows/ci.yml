@@ -74,7 +74,8 @@ jobs:
   companion:
     name: Companion on ${{ matrix.system }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    # Takes two to five, but Ubuntu's package server sometimes needs over ten for FFmpeg alone.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
