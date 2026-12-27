@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "protectedPaths": [".cache", "bench-results"],
+  "routing": {
+    "debug": ["docs/architecture.md"],
+    "test": ["CONTRIBUTING.md"]
+  },
+  "taskRoutes": {
+    "inference": {
+      "task": "debug",
+      "references": ["docs/architecture.md", "src/lib/whisper/segments.test.ts"],
+      "validation": [
+        "Run npm test -- src/lib/whisper src/workers/inference.worker.test.ts. Use the documented real-model checks for inference changes."
+      ]
+    },
+    "models": {
+      "task": "implement",
+      "references": ["docs/architecture.md", "src/lib/models/registry.test.ts"],
+      "validation": [
+        "Run npm test -- src/lib/models src/services/engine-manager.test.ts and check the documented model pin."
+      ]
+    },
+    "workers": {
+      "task": "debug",
+      "references": ["docs/architecture.md", "src/lib/workers/rpc.test.ts"],
+      "validation": [
+        "Run npm test -- src/lib/workers src/services/queue-workers.test.ts for RPC, cancellation and worker lifetime."
+      ]
+    },
+    "queue": {
+      "task": "implement",
+      "references": ["docs/architecture.md", "src/services/queue-recovery.test.ts"],
+      "validation": [
+        "Run npm test -- src/lib/jobs src/services/queue-recovery.test.ts src/services/job-locks.test.ts."
+      ]
+    },
+    "imports": {
+      "task": "implement",
+      "references": ["docs/architecture.md", "SECURITY.md", "src/services/import-manager.test.ts"],
+      "validation": [
+        "Run npm test -- src/lib/import src/services/import-manager.test.ts and use local media fixtures."
+      ]
+    },
+    "transcript-editing": {
+      "task": "implement",
+      "references": ["docs/architecture.md", "src/lib/editor/edits.test.ts"],
+      "validation": [
+        "Run npm test -- src/lib/editor src/lib/transcript and verify that the original transcript is still available."
+      ]
+    },
+    "exports": {
+      "task": "media",
+      "references": ["docs/architecture.md", "src/lib/export/export.test.ts"],
+      "validation": [
+        "Run npm test -- src/lib/export src/lib/editor and verify the affected export format."
+      ]
+    },
+    "companion": {
+      "task": "implement",
+      "references": ["docs/companion.md", "companion/README.md", "SECURITY.md"],
+      "validation": [
+        "Use the documented companion checks and local-server fixtures. Verify the browser flow with the companion disabled as well."
+      ]
+    },
+    "browser-compatibility": {
+      "task": "test",
+      "references": ["CONTRIBUTING.md", "tests/e2e/companion-optional.spec.ts"],
+      "validation": [
+        "Use the documented browser matrix and cover the affected flow with the companion disabled."
+      ]
+    }
+  }
+}
